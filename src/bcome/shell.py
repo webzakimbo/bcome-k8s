@@ -190,8 +190,6 @@ class BcomeCompleter(Completer):
             elif param.completes == "container":
                 target = self.session.resolve(words[0]) if words else cwd
                 found = [(name, "") for name in _container_names(target)]
-            elif param.completes == "view" and self.session.views is not None:
-                found = [(v.name, v.description) for v in self.session.views.views]
             elif param.completes == "command":
                 found = [(name, c.summary) for name in table.names() if (c := table.get(name)) is not None]
         except BcomeError:

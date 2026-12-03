@@ -186,3 +186,11 @@ Decided by the user on 3 December 2026, ahead of publishing the repository on Gi
 ## D33. Releases are git tags, with a changelog
 
 Decided on 3 December 2026 so users can pin a version. There is no PyPI package; a release is a tag `vX.Y.Z` on the public repository with a GitHub release, and `CHANGELOG.md` says what changed. MINOR changes with the plugin API or commands, PATCH with fixes, MAJOR when a project's plugins or files would stop working. The steps are in `docs/development.md#releasing`, and `test_guide.py` checks that the setup guide's pinned install and the changelog name the current version. This replaces the open "release hygiene" item.
+
+## D34. Views are paths, and `tree` draws one hierarchy at every level
+
+Decided by the user on 3 December 2026. This replaces the part of D2 that said views are "only for drawing".
+
+- **Views are places:** `/env/ns/view/NAME/...`. Resource items are resources, containers are containers, abstract items (ports, rules, paths) are nodes you can walk through. So `cd`, `workon`, `logs`, `describe` and plugins work on what a view finds, without a mode: it is one more way in, as `app` is. The `view` command is removed; `ls view` lists the views and `tree view/NAME` draws one.
+- **`tree` at a namespace draws one hierarchy,** not every way in: a namespace's children (`app`, each kind, `view`) reach the same objects, so drawing them all repeated each pod up to nine times. It draws `default_view`, or the built-in workloads (workloads → pods → containers, cronjobs → jobs → pods, and what nothing else owns), so each object appears once at its real path.
+- **`tree` recurses everywhere and honours `--depth`,** from `/` and clusters too, which it didn't before (it stopped at namespace names to avoid contacting clusters). It loads clusters and namespaces in parallel; `namespaces:` limits them, and an environment that can't be read is shown as `✗` without stopping the rest.

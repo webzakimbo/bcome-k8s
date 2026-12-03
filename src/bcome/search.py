@@ -2,7 +2,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from bcome.tree import AppNode, ClusterNode, CollectionNode, GroupNode, KindNode, NamespaceNode, Node, ResourceNode
+from bcome.tree import (
+    AppNode,
+    ClusterNode,
+    CollectionNode,
+    GroupNode,
+    KindNode,
+    NamespaceNode,
+    Node,
+    ResourceNode,
+    ViewsNode,
+)
 
 if TYPE_CHECKING:
     from bcome.session import Session
@@ -66,6 +76,8 @@ def candidates(session: Session) -> list[Node]:
 def _namespace_contents(ns: NamespaceNode) -> list[Node]:
     nodes: list[Node] = []
     for child in ns.children():
+        if isinstance(child, ViewsNode):
+            continue  # views reach the same objects again; go finds them at their own paths
         if isinstance(child, KindNode):
             nodes += child.children()
         else:

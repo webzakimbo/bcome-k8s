@@ -56,12 +56,17 @@ Every place has exactly one path. Nodes are built lazily and cached.
 | `RootNode` (a `GroupNode`) | `/` | environments from `networks.yml` |
 | `CollectionNode` (a `GroupNode`) | `/emea` | its environments |
 | `ClusterNode` | `/prod` | `NamespaceNode`s: from `kubectl get namespaces`, or the `namespaces:` allow-list |
-| `NamespaceNode` | `/prod/shop` | `AppsNode` (if any apps) and one `KindNode` per kind with resources |
+| `NamespaceNode` | `/prod/shop` | `AppsNode` (if any apps), `ViewsNode` (if there is a views file) and one `KindNode` per kind with resources |
 | `AppsNode` | `/prod/shop/app` | `AppNode` per app (`k8s/apps.py`) |
 | `AppNode` | `/prod/shop/app/x` | `KindNode`s limited to the app's members |
 | `KindNode` | `/prod/shop/deploy` | `ResourceNode` per resource; segment is the kubectl short name |
 | `ResourceNode` | `/prod/shop/deploy/x` | related resources (`k8s/relations.py`) or containers |
 | `ContainerNode` | `…/po/x/app` | none (a leaf) |
+| `ViewsNode` | `/prod/shop/view` | `ViewNode` per view in `k8_hierarchy.yml` |
+| `ViewNode` | `/prod/shop/view/paths` | the view's top items, built by `views/engine.py` from the namespace's cache |
+| `ViewResourceNode` (a `ResourceNode`) | `…/view/paths/public` | an object reached through a view: every resource command applies; children are the view's next level |
+| `ViewContainerNode` (a `ContainerNode`) | `…/checkout-abc/app` | a `container` item under a pod |
+| `ViewItemNode` | `…/view/services/x/http` | an abstract item (port, rule, path); segment is its `name`, else `label-N` |
 
 - **Resolution:** `resolve(start, text)` handles `/`, `..`, `.`, absolute and relative paths. `NotFoundError` hints list what does exist.
 - **Completion:** `complete_path` completes one segment at a time and swallows `BcomeError`, so a cluster that can't be reached gives no candidates instead of an error.
@@ -116,10 +121,16 @@ Every place has exactly one path. Nodes are built lazily and cached.
   - Plugins must use only `bcome.plugins` and `bcome.errors`.
 - **`testing.py`:** `PluginSession` runs a real session over a project directory against `FakeBackend`, with scripted `aws_results` and recorded calls (`interactive_calls`, `piped_calls`, `helm_calls`, `stream_calls`). `tunnels(port)` redirects `ctx.port_forward` to a local test server.
 
+## `tree` (`commands/builtin.py` `cmd_tree`)
+
+- **One hierarchy per namespace:** `_namespace_shape` returns the `default_view`'s items, or the built-in workloads (deploy, sts, ds; cj; jobs no cronjob owns; pods nothing covers). Every other node draws its `children()`.
+- **Depth** counts levels below the starting place; environments use a level, collections don't.
+- **Loading:** `_prefetch` first loads every reached cluster's namespace list, then every reached namespace's bulk resources, each in a thread pool (`TREE_WORKERS`), with one spinner. Failures are kept by path and drawn as a `✗` row, so one unreachable environment doesn't stop the rest.
+
 ## Views (`views/`)
 
 - **`spec.py`:** parses and strictly validates `k8_hierarchy.yml`. Top-level mappings are allowed as YAML anchors. It checks the seven retrieval types and compiles every JSONPath at load time.
-- **`engine.py`:** `build_view(view, store)` returns `ViewItem` trees, drawn by the `view` command.
+- **`engine.py`:** `build_view(view, store)` returns `ViewItem` trees. `tree.view_item_nodes` turns them into nodes (`ViewResourceNode`, `ViewContainerNode`, `ViewItemNode`), so views are paths: navigable, selectable with `workon`, and drawn by `tree`.
 
 ## Output (`ui/`)
 

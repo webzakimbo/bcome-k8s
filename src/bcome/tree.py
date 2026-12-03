@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from bcome.config import ClusterConfig, CollectionConfig, Project
 from bcome.errors import BcomeError, NotFoundError
@@ -9,9 +9,14 @@ from bcome.k8s.model import Container, Kind, Resource, resolve_kind
 from bcome.k8s.relations import RELATED_KINDS, related
 from bcome.k8s.store import Backend, NamespaceStore, to_resources
 
+if TYPE_CHECKING:
+    from bcome.views.engine import ViewItem
+    from bcome.views.spec import View
+
 BackendFactory = Callable[[ClusterConfig], Backend]
 
 APPS_SEGMENT = "app"
+VIEWS_SEGMENT = "view"
 
 _HINT_LIMIT = 15
 
@@ -169,11 +174,14 @@ class NamespaceNode(Node):
 
     def children(self) -> list[Node]:
         kinds: list[Node] = [self._kind_node(kind) for kind, _ in self.store.present()]
-        return ([AppsNode(self)] if self.apps() else []) + kinds
+        views: list[Node] = [ViewsNode(self)] if self.root.project.views is not None else []
+        return ([AppsNode(self)] if self.apps() else []) + views + kinds
 
     def child(self, segment: str) -> Node | None:
         if segment in (APPS_SEGMENT, "apps"):
             return AppsNode(self)
+        if segment == VIEWS_SEGMENT:
+            return ViewsNode(self) if self.root.project.views is not None else None
         kind = resolve_kind(segment)
         if kind is None:
             try:
@@ -278,6 +286,119 @@ class ContainerNode(Node):
     @property
     def pod(self) -> Resource:
         return self.container.pod
+
+
+class ViewsNode(Node):
+    """`/env/ns/view`: the views of k8_hierarchy.yml, each a hierarchy of this namespace you can walk."""
+
+    type_label = "views"
+
+    def __init__(self, parent: NamespaceNode) -> None:
+        super().__init__(VIEWS_SEGMENT, parent)
+        self.namespace = parent
+
+    def children(self) -> list[Node]:
+        views = self.root.project.views
+        return [ViewNode(view, self) for view in views.views] if views is not None else []
+
+
+class ViewNode(Node):
+    """One view drawn for this namespace. Its items are nodes: resources, containers or abstract pieces."""
+
+    type_label = "view"
+
+    def __init__(self, view: View, parent: ViewsNode) -> None:
+        super().__init__(view.name, parent)
+        self.view = view
+        self._items: list[Node] | None = None
+
+    def children(self) -> list[Node]:
+        if self._items is None:
+            from bcome.views.engine import build_view
+            namespace = self.namespace_node
+            assert namespace is not None
+            self._items = view_item_nodes(build_view(self.view, namespace.store), self)
+        return list(self._items)
+
+
+class ViewResourceNode(ResourceNode):
+    """A Kubernetes object reached through a view: a resource for every command, with the view's children."""
+
+    def __init__(self, item: ViewItem, parent: Node) -> None:
+        super().__init__(Resource(item.raw), parent)
+        self.item = item
+
+    @property
+    def is_leaf(self) -> bool:  # type: ignore[override]
+        return not self.item.children
+
+    def children(self) -> list[Node]:
+        if self._children is None:
+            self._children = view_item_nodes(self.item.children, self)
+        return list(self._children)
+
+
+class ViewContainerNode(ContainerNode):
+    """A container reached through a view (an abstract `container` item under a pod)."""
+
+    def __init__(self, item: ViewItem, pod: Resource, parent: Node) -> None:
+        super().__init__(Container(pod=pod, spec=item.raw, state_data=item.raw), parent)
+        self.item = item
+        self.is_leaf = not item.children  # type: ignore[misc]
+
+    def children(self) -> list[Node]:
+        return view_item_nodes(self.item.children, self)
+
+
+class ViewItemNode(Node):
+    """An abstract piece of a view (a port, a rule, a path): something to walk through, not a resource."""
+
+    def __init__(self, item: ViewItem, segment: str, parent: Node) -> None:
+        super().__init__(segment, parent)
+        self.item = item
+
+    @property
+    def type_label(self) -> str:  # type: ignore[override]
+        return self.item.label or "item"
+
+    @property
+    def is_leaf(self) -> bool:  # type: ignore[override]
+        return not self.item.children
+
+    @property
+    def raw(self) -> dict[str, Any]:
+        return self.item.raw
+
+    def children(self) -> list[Node]:
+        return view_item_nodes(self.item.children, self)
+
+
+def view_item_nodes(items: list[ViewItem], parent: Node) -> list[Node]:
+    """Nodes for view items, with a unique segment each: the item's name, else its label and a number."""
+    nodes: list[Node] = []
+    used: set[str] = set()
+    numbers: dict[str, int] = {}
+    for item in items:
+        name = item.name.replace("/", "_")
+        if not name:
+            numbers[item.label] = numbers.get(item.label, 0) + 1
+            name = f"{item.label or 'item'}-{numbers[item.label]}"
+        segment, count = name, 1
+        while segment in used:
+            count += 1
+            segment = f"{name}-{count}"
+        used.add(segment)
+        parent_resource = parent.resource if isinstance(parent, ResourceNode) else None
+        node: Node
+        if "kind" in item.raw:
+            node = ViewResourceNode(item, parent)
+        elif item.label == "container" and parent_resource is not None and parent_resource.kind.name == "Pod":
+            node = ViewContainerNode(item, parent_resource, parent)
+        else:
+            node = ViewItemNode(item, segment, parent)
+        node.segment = segment
+        nodes.append(node)
+    return nodes
 
 
 def build_tree(project: Project, backend_factory: BackendFactory) -> RootNode:

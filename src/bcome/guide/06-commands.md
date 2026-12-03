@@ -11,8 +11,7 @@
 | `ls [PATH] [-o {json,yaml}]` | anywhere | list what is here with health. `-o` prints raw data for scripts |
 | `cd [TARGET]` | anywhere | move (`..` up, `-` back, `/` or nothing for the top) |
 | `go TERM` | anywhere | jump to the best match for part of a name. See [Navigation](05-navigation.md#finding-things-go) |
-| `tree [PATH] [--depth DEPTH]` | anywhere | draw everything below a path, 3 levels by default. At the top it shows environments without contacting clusters |
-| `view [NAME] [PATH]` | anywhere; drawing needs a namespace | with no name, list the views in `k8_hierarchy.yml`; with a name, draw that view for the namespace. See [Views](07-views.md) |
+| `tree [PATH] [--depth DEPTH]` | anywhere | draw what is below a path, 3 levels by default. A namespace is drawn as one hierarchy: the project's `default_view`, or else its workloads (deployments, statefulsets and daemonsets with their pods, cronjobs with their jobs, jobs and pods nothing else owns), so each object appears once. From `/` or a cluster it goes down through every environment and namespace, loading them in parallel; an environment that can't be read is marked ✗ and the rest is drawn. `tree PATH/view/NAME` draws another view. See [Views](07-views.md) |
 | `workon [--add \| --drop \| --clear] [PATHS...]` | anywhere | select paths that commands given no path then act on, across namespaces and environments. With no arguments, show the selection and what it matches now. See [Working on a selection](#working-on-a-selection) |
 
 ## Inspect
@@ -31,7 +30,7 @@ These hand your terminal to kubectl. Ctrl-C stops them and returns you to bcome.
 
 | Command | Where | What it does |
 |---|---|---|
-| `logs [PATH] [-f] [--no-follow] [--tail TAIL] [-c CONTAINER] [-a] [-p] [--max-pods MAX_PODS]` | a pod, container, workload or job; or a namespace, app or pod list | the last 100 lines, then new lines as they arrive until Ctrl-C. When output is piped it prints and stops; `--no-follow` does that at a terminal too, and `-f` forces following. Shows the app container: the pod's `kubectl.kubernetes.io/default-container` annotation, else its only non-init container. `-c` picks another, `-a` shows every container (sidecars and init containers included) with a prefix. `-p` shows the previous (crashed) container. On a namespace, an app or a pod list it shows [every pod at once](#logs-of-several-pods) |
+| `logs [PATH] [-f] [--no-follow] [--tail TAIL] [-c CONTAINER] [-a] [-p] [--max-pods MAX_PODS]` | a pod, container, workload or job; or a namespace, app, pod list or view | the last 100 lines, then new lines as they arrive until Ctrl-C. When output is piped it prints and stops; `--no-follow` does that at a terminal too, and `-f` forces following. Shows the app container: the pod's `kubectl.kubernetes.io/default-container` annotation, else its only non-init container. `-c` picks another, `-a` shows every container (sidecars and init containers included) with a prefix. `-p` shows the previous (crashed) container. On a namespace, an app or a pod list it shows [every pod at once](#logs-of-several-pods) |
 | `shell [PATH] [-c CONTAINER] [--command COMMAND]` | a pod, container or workload | `kubectl exec -it … /bin/sh`. On a workload it picks a ready pod. `--command bash` for another shell |
 | `exec [PATH] [-c CONTAINER] COMMAND...` | a pod, container or workload | run one command: `exec -- ls -la /tmp`. Put the path before `--`: `exec po/catalog-api-x -- env` |
 | `tunnel [PATH] [PORTS]` | a pod, container, service, deployment or statefulset | `kubectl port-forward`. `PORTS` is `8080` or `9000:8080` (local:remote); without it, the first port of the service or container |
@@ -78,7 +77,7 @@ dev shop [3 selected] ❯ workon --clear
 | With a selection, a command given no path… | Commands |
 |---|---|
 | runs on each selected target in turn | `describe`, `yaml`, `env`, `decode`, `events`, `exec`, `restart`, `scale`, `trigger`, and plugin commands unless they say otherwise |
-| runs once for each selected namespace, or environment | `k ARGS...`, `helm ARGS...`, `view NAME` (namespace); `login` (environment) |
+| runs once for each selected namespace, or environment | `k ARGS...`, `helm ARGS...` (namespace); `login` (environment) |
 | runs on all of them at once | `logs` |
 | is refused, because it needs one place | `shell`, `tunnel`, and `k` or `helm` without arguments (the shells) |
 | ignores it | `ls`, `cd`, `go`, `tree`, `reload`, `help`, `workon`, `exit` |

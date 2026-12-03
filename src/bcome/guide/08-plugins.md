@@ -44,7 +44,7 @@ command(name, summary="", group="Plugins", *,
 | `group` | heading in `help` |
 | `env` | glob on the environment path: `"prod"`, `"emea/*"` |
 | `namespace` | glob on the namespace name. When set, the command is only available inside that namespace |
-| `kind` | where it applies: a kind (`"svc"`, `"deploy"`, `"Service"`, any kubectl spelling) or one of `"cluster"`, `"namespace"`, `"app"`, `"apps"`, `"kind"`, `"container"`. A tuple allows several |
+| `kind` | where it applies: a kind (`"svc"`, `"deploy"`, `"Service"`, any kubectl spelling) or one of `"cluster"`, `"namespace"`, `"app"`, `"apps"`, `"kind"`, `"container"`, `"views"`, `"view"`. A tuple allows several |
 | `named` | glob on the name of the node it runs on, e.g. the service name |
 | `labels` | a dict the resource's labels must contain |
 | `params` | the command's arguments; see below. Default: any number of `key=value` words |

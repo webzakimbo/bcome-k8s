@@ -217,7 +217,7 @@ class TestLs:
         assert "nothing here" in h.run("ls prod/shop/sts")
 
 
-class TestTreeAndViews:
+class TestTree:
     def test_tree_of_namespace(self, h: Harness) -> None:
         out = h.run("tree prod/shop")
         assert "├───╸" in out and "deploy" in out and "checkout-abc" in out
@@ -225,40 +225,6 @@ class TestTreeAndViews:
     def test_tree_depth(self, h: Harness) -> None:
         out = h.run("tree prod/shop --depth 1")
         assert "checkout-abc" not in out
-
-    def test_tree_of_root_does_not_touch_clusters(self, h: Harness) -> None:
-        out = h.run("tree")
-        assert "prod" in out
-        assert h.backend.calls == []
-
-    def test_view_lists_views(self, h: Harness, project_dir: Path) -> None:
-        h2 = self._with_views(project_dir)
-        out = h2.run("view")
-        assert "workloads" in out and "Deployments" in out
-        assert "default" in out
-
-    def test_view_renders_from_namespace(self, project_dir: Path) -> None:
-        h2 = self._with_views(project_dir)
-        out = h2.run("view workloads prod/shop")
-        assert "checkout-def" in out and "CrashLoopBackOff" in out
-        assert "image: repo/app:1.0" in out
-
-    def test_view_needs_a_namespace(self, project_dir: Path) -> None:
-        h2 = self._with_views(project_dir)
-        assert "inside a namespace" in h2.run("view workloads")
-
-    def test_view_without_config(self, h: Harness) -> None:
-        assert "No bcome/k8_hierarchy.yml" in h.run("view")
-
-    def test_unknown_view(self, project_dir: Path) -> None:
-        h2 = self._with_views(project_dir)
-        assert "Unknown view 'nope'" in h2.run("view nope prod/shop")
-
-    @staticmethod
-    def _with_views(project_dir: Path) -> Harness:
-        fixture = Path(__file__).parent / "fixtures" / "k8_hierarchy.yml"
-        (project_dir / "bcome" / "k8_hierarchy.yml").write_text(fixture.read_text())
-        return Harness(project_dir, cluster_backend())
 
 
 class TestInspect:
@@ -852,7 +818,7 @@ class TestHelpSaysWhere:
     """`help COMMAND` tells you where the command can be used; the "doesn't apply" error points there."""
 
     def test_where_a_command_can_be_used(self, h: Harness) -> None:
-        assert "where: a pod, container, workload or job; or a namespace, app or pod list" in h.run("help logs")
+        assert "where: a pod, container, workload or job; or a namespace, app, pod list or view" in h.run("help logs")
         assert "where: a secret" in h.run("help decode")
         assert "where: anywhere" in h.run("help ls")
         assert "where: inside a cluster" in h.run("help helm")

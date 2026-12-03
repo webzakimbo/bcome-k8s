@@ -71,12 +71,11 @@ class TestCompleter:
         h.run("cd dev/shop")
         assert completions(h, "k --") == []  # everything after k belongs to kubectl
 
-    def test_view_names_then_path(self, h: Harness, project_dir: Path) -> None:
+    def test_view_paths(self, h: Harness, project_dir: Path) -> None:
         fixture = Path(__file__).parent / "fixtures" / "k8_hierarchy.yml"
         (project_dir / "bcome" / "k8_hierarchy.yml").write_text(fixture.read_text())
         h2 = Harness(project_dir, cluster_backend())
-        assert completions(h2, "view wo") == ["workloads"]
-        assert completions(h2, "view workloads pr") == ["prod/"]
+        assert completions(h2, "cd prod/shop/view/wo") == ["prod/shop/view/workloads/"]
 
     def test_help_completes_command_names(self, h: Harness) -> None:
         assert completions(h, "help sc") == ["scale"]
@@ -254,5 +253,5 @@ class TestDescriptions:
         fixture = Path(__file__).parent / "fixtures" / "k8_hierarchy.yml"
         (project_dir / "bcome" / "k8_hierarchy.yml").write_text(fixture.read_text())
         h2 = Harness(project_dir, cluster_backend())
-        assert "Deployments" in described(h2, "view wo")["workloads"]
+        assert described(h2, "cd prod/shop/view/wo")["prod/shop/view/workloads/"] == "view"
         assert described(h2, "help sc")["scale"] == "Set the replica count"

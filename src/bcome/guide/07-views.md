@@ -2,19 +2,29 @@
 
 A view is a named tree you define in `bcome/k8_hierarchy.yml`, for questions the built-in navigation doesn't answer directly: which pods sit behind each ingress path, which policies apply to each mesh service, which plugins each Kong consumer has.
 
+Every view is a place in each namespace, under `view`. Its items are places too: resources you can run commands on, containers, and the abstract pieces between them (ports, rules, paths), so you can walk a view, select from it and act on what you find.
+
 ```text
-prod store ❯ view                    # list the views
-prod store ❯ view paths              # draw one for this namespace
-bcome ❯ view paths /prod/store       # or for any namespace
+prod store ❯ ls view                                  # the views, and which is the default
+prod store ❯ tree view/paths                          # draw one
+prod store ❯ cd view/paths/public/rule-1/path-1/catalog-api
+prod store view/…/catalog-api ❯ logs                  # every pod behind that ingress path
+prod store ❯ workon view/services/*/http/*            # the pods behind every service's http port
+prod store [4 selected] ❯ describe
 ```
 
-Drawing a view doesn't move you. Views are drawn inside a namespace.
+- **Resource items** (a service, a pod, a KongConsumer) are the objects themselves: `describe`, `yaml`, `logs`, `shell`, `restart` and the rest work on them as anywhere else.
+- **Containers** below a pod are containers: `logs`, `shell` and `exec` work on them.
+- **Abstract items** (a port, a rule, a path) have no object of their own. `ls` lists what is below them, `logs` follows every pod below them, and commands that need one object say they don't apply.
+- **Names:** items are named after their object, or the `name` in their data. Items without a name are numbered by their label: `rule-1`, `path-2`.
+- **`tree`** at a namespace draws the view named by `default_view`. Without one (or without a views file) it draws the namespace's workloads.
+- **Freshness:** a view is built from the namespace's cached data, so it changes when the namespace is reloaded.
 
 ## A view file
 
 ```yaml
 # bcome/k8_hierarchy.yml
-default_view: paths
+default_view: paths      # what `tree` draws for a namespace
 
 # Top-level mappings that aren't views are allowed: use them as YAML anchors.
 pods_by_selector: &pods_by_selector

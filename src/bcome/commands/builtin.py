@@ -13,7 +13,7 @@ from rich.text import Text
 
 from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig
-from bcome.errors import Aborted, ConfigError, NotFoundError, UsageError
+from bcome.errors import Aborted, BcomeError, NotFoundError, UsageError
 from bcome.k8s.model import Container, Health, Resource, Status, short_image
 from bcome.selection import absolute, covers, resolve_many
 from bcome.session import ExitRequested, Session
@@ -29,10 +29,14 @@ from bcome.tree import (
     NamespaceNode,
     Node,
     ResourceNode,
+    ViewContainerNode,
+    ViewItemNode,
+    ViewNode,
+    ViewResourceNode,
+    ViewsNode,
     resolve,
 )
 from bcome.ui import render
-from bcome.views.engine import ViewItem, build_view
 
 GROUPS = ("Navigate", "Inspect", "Interact", "Change", "Session")
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")
@@ -65,6 +69,11 @@ def is_resource(node: Node) -> bool:
 
 def in_cluster(node: Node) -> bool:
     return node.cluster_node is not None
+
+
+def is_view_group(node: Node) -> bool:
+    """A view, or an abstract piece of one (a port, a rule): pods may be anywhere below it."""
+    return isinstance(node, (ViewNode, ViewItemNode))
 
 
 def has_pods(node: Node) -> bool:
@@ -179,6 +188,12 @@ def _raw_of(node: Node) -> Any:
         return [_strip(r.raw) for r in node.members()]
     if isinstance(node, KindNode):
         return [_strip(r.raw) for r in node.resources()]
+    if isinstance(node, ViewsNode):
+        return {view.segment: view.view.description for view in node.children() if isinstance(view, ViewNode)}
+    if isinstance(node, ViewNode):
+        return [_raw_of(item) for item in node.children()]
+    if isinstance(node, ViewItemNode):
+        return node.raw
     if isinstance(node, ResourceNode):
         return _strip(node.resource.raw)
     assert isinstance(node, ContainerNode)
@@ -233,6 +248,10 @@ def _listing(session: Session, node: Node) -> list[RenderableType]:
     if isinstance(node, NamespaceNode):
         rows = []
         for child in node.children():
+            if isinstance(child, ViewsNode):
+                rows.append([_marked(session, child.path, Text(child.segment, "bc.key")), str(len(child.children())),
+                             "", Text("Views (k8_hierarchy.yml)", "bc.muted")])
+                continue
             if isinstance(child, AppsNode):
                 apps = node.apps()
                 members = [r for app in apps for r in app.members]
@@ -260,10 +279,60 @@ def _listing(session: Session, node: Node) -> list[RenderableType]:
         rows = [[_marked(session, f"{node.path}/{r.name}", Text(r.name, "bc.key")), render.status_text(r.status),
                  r.age(now), Text(r.info, "bc.muted")] for r in resources]
         return [render.title(node.kind.plural, node.path), render.table(["NAME", "STATUS", "AGE", "INFO"], rows)]
+    if isinstance(node, ViewsNode):
+        views = session.views
+        assert views is not None
+        rows = [[_marked(session, f"{node.path}/{v.name}", Text(v.name, "bc.key")), Text(v.description, "bc.muted"),
+                 Text("default", "bc.highlight") if v.name == views.default_view else ""] for v in views.views]
+        return [render.title("views", node.path), render.table(["VIEW", "DESCRIPTION", ""], rows)]
+    if isinstance(node, (ViewNode, ViewItemNode)):
+        out: list[RenderableType] = [render.title(node.type_label, node.path)]
+        facts = _view_facts(node)
+        if facts:
+            out += [Text(""), render.key_values(facts)]
+        children = node.children()
+        if not children:
+            return [*out, Text(""), render.info("    nothing below")]
+        return [*out, _children_table(session, children)]
     if isinstance(node, ResourceNode):
         return _resource_listing(session, node)
     assert isinstance(node, ContainerNode)
-    return [render.title("container", node.path), Text(""), render.key_values(_container_facts(node.container))]
+    facts = _container_facts(node.container) + _view_facts(node)
+    return [render.title("container", node.path), Text(""), render.key_values(facts)]
+
+
+def _decorations(node: Node) -> list[tuple[str, str]]:
+    """The decorator values a view gives an item (image, port, hostname, …); none outside views."""
+    item = getattr(node, "item", None)
+    return list(item.decorators) if item is not None else []
+
+
+def _view_facts(node: Node) -> list[tuple[str, str | Text]]:
+    facts: list[tuple[str, str | Text]] = []
+    if isinstance(node, ViewNode):
+        facts.append(("view", node.view.description))
+    if isinstance(node, ViewItemNode) and node.item.status is not None:
+        facts.append(("status", render.status_text(node.item.status)))
+    return facts + [(name, value) for name, value in _decorations(node)]
+
+
+def _children_table(session: Session, children: list[Node]) -> RenderableType:
+    """What is below a place whose children differ in kind (view items): name, type, status and details."""
+    now = session.now()
+    rows: list[list[str | Text]] = []
+    for child in children:
+        if isinstance(child, ResourceNode):
+            status, age, info = render.status_text(child.resource.status), child.resource.age(now), child.resource.info
+        elif isinstance(child, ContainerNode):
+            status, age, info = render.status_text(child.container.status), "", short_image(child.container.image)
+        elif isinstance(child, ViewItemNode) and child.item.status is not None:
+            status, age, info = render.status_text(child.item.status), "", ""
+        else:
+            status, age, info = Text(""), "", ""
+        details = "  ".join([info, *(f"{name}: {value}" for name, value in _decorations(child))]).strip()
+        rows.append([_marked(session, child.path, Text(child.segment, "bc.key")), child.type_label, status, age,
+                     Text(details, "bc.muted")])
+    return render.table(["NAME", "TYPE", "STATUS", "AGE", "INFO"], rows)
 
 
 def _resource_listing(session: Session, node: ResourceNode) -> list[RenderableType]:
@@ -271,6 +340,7 @@ def _resource_listing(session: Session, node: ResourceNode) -> list[RenderableTy
     facts: list[tuple[str, str | Text]] = [("status", render.status_text(r.status)), ("age", r.age(session.now()))]
     if r.info:
         facts.append(("info", r.info))
+    facts += [(name, value) for name, value in _decorations(node)]
     out: list[RenderableType] = [render.title(r.kind.name, node.path), Text(""), render.key_values(facts)]
     children = node.children()
     if node.is_leaf:
@@ -282,6 +352,8 @@ def _resource_listing(session: Session, node: ResourceNode) -> list[RenderableTy
                  str(c.container.restarts), Text(short_image(c.container.image), "bc.muted")]
                 for c in children if isinstance(c, ContainerNode)]
         return [*out, render.table(["CONTAINER", "STATUS", "RESTARTS", "IMAGE"], rows)]
+    if not all(isinstance(c, ResourceNode) and not isinstance(c, ViewResourceNode) for c in children):
+        return [*out, _children_table(session, children)]
     resources = [c.resource for c in children if isinstance(c, ResourceNode)]
     return [*out, _resource_table(session, resources)]
 
@@ -313,34 +385,144 @@ def _container_facts(c: Container) -> list[tuple[str, str | Text]]:
 
 
 def cmd_tree(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """Draw what is below a place, level by level. A namespace is drawn as one hierarchy, not every way in."""
     depth = args["depth"]
-    session.out(render.tree(node.type_label, node.path, _branches(session, node, depth)))
+    failures = _prefetch(session, node, depth)
+    title = f"namespace · {_shape_name(node)}" if isinstance(node, NamespaceNode) else node.type_label
+    session.out(render.tree(title, node.path, _branches(session, node, depth, failures)))
 
 
-def _branches(session: Session, node: Node, depth: int) -> list[render.Branch]:
-    if depth <= 0:
+TREE_WORKERS = 8  # namespaces and clusters loaded at the same time by `tree`
+
+
+def _shape_name(namespace: NamespaceNode) -> str:
+    views = namespace.root.project.views
+    return f"view {views.default_view}" if views is not None and views.default_view else "workloads"
+
+
+def _namespace_shape(namespace: NamespaceNode) -> list[Node]:
+    """The one hierarchy `tree` draws for a namespace: the project's default view, or the built-in workloads.
+
+    Workloads: deployments, statefulsets and daemonsets (with their pods), cronjobs (with their jobs), jobs no
+    cronjob owns, and pods that none of these covers. Each object is drawn once, at its real path.
+    """
+    views = namespace.root.project.views
+    if views is not None and views.default_view:
+        return ViewNode(views.get(views.default_view), ViewsNode(namespace)).children()
+
+    def of(token: str) -> list[Node]:
+        kind = namespace.child(token)
+        return kind.children() if kind is not None else []
+    workloads = of("deploy") + of("sts") + of("ds")
+    cronjobs = of("cj")
+    jobs = [j for j in of("job") if not any(ref.get("kind") == "CronJob" for ref in
+                                             (j.resource.metadata.get("ownerReferences") or []))
+            if isinstance(j, ResourceNode)]
+    covered = {pod.segment for owner in (*workloads, *of("job")) for pod in owner.children()
+               if isinstance(pod, ResourceNode)}
+    pods = [p for p in of("po") if p.segment not in covered]
+    return workloads + cronjobs + jobs + pods
+
+
+def _tree_children(node: Node) -> list[Node]:
+    return _namespace_shape(node) if isinstance(node, NamespaceNode) else node.children()
+
+
+def _prefetch(session: Session, node: Node, depth: int) -> dict[str, BcomeError]:
+    """Load, in parallel, every cluster's namespaces and every namespace the tree will draw. Returns failures."""
+    from concurrent.futures import ThreadPoolExecutor
+    failures: dict[str, BcomeError] = {}
+
+    def clusters_within(start: Node, left: int) -> list[tuple[ClusterNode, int]]:
+        if left <= 0:
+            return []
+        if isinstance(start, ClusterNode):
+            return [(start, left)]
+        if isinstance(start, GroupNode):  # environments use a level; collections don't
+            return [found for child in start.children()
+                    for found in clusters_within(child, left if isinstance(child, CollectionNode) else left - 1)]
         return []
 
-    def label(child: Node) -> Text:
-        return _marked(session, child.path, _label(child))
-    if isinstance(node, GroupNode):
-        return [render.Branch(label(c), [] if isinstance(c, ClusterNode) else _branches(session, c, depth))
-                for c in node.children()]
-    if isinstance(node, ClusterNode):
-        return [render.Branch(label(c)) for c in node.children()]
-    return [render.Branch(label(c), _branches(session, c, depth - 1)) for c in node.children()]
+    def load(target: Node, work: Callable[[], object]) -> None:
+        try:
+            work()
+        except BcomeError as exc:
+            failures[target.path] = exc
+
+    clusters = clusters_within(node, depth)
+    namespaces: list[NamespaceNode] = []
+    with _busy(session, f"loading {len(clusters)} environment{'s' if len(clusters) != 1 else ''}"):
+        with ThreadPoolExecutor(max_workers=TREE_WORKERS) as pool:
+            list(pool.map(lambda pair: load(pair[0], pair[0].children), clusters))
+    for cluster, left in clusters:
+        if cluster.path not in failures and left > 1:
+            namespaces += [ns for ns in cluster.children() if isinstance(ns, NamespaceNode)]
+    if isinstance(node, NamespaceNode):
+        namespaces = [node]
+    if len(namespaces) > 1:
+        with _busy(session, f"loading {len(namespaces)} namespaces"):
+            with ThreadPoolExecutor(max_workers=TREE_WORKERS) as pool:
+                list(pool.map(lambda ns: load(ns, ns.store.present), namespaces))
+    return failures
 
 
-def _label(node: Node) -> Text:
+def _busy(session: Session, label: str):  # noqa: ANN202
+    from contextlib import nullcontext
+    return render.busy(session.err)(label) if session.err.is_terminal else nullcontext()
+
+
+def _branches(session: Session, node: Node, depth: int, failures: dict[str, BcomeError]) -> list[render.Branch]:
+    if depth <= 0:
+        return []
+    failed = failures.get(node.path)
+    if failed is None:
+        try:
+            children = _tree_children(node)
+        except BcomeError as exc:
+            failed = exc
+    if failed is not None:
+        return [render.Branch(Text(f"✗ {failed.message}", "bc.bad"))]
+    branches = []
+    for child in children:
+        label = _marked(session, child.path, _label(child, with_kind=isinstance(node, NamespaceNode)))
+        below = depth if isinstance(child, CollectionNode) else depth - 1
+        branches.append(render.Branch(label, _branches(session, child, below, failures)))
+    return branches
+
+
+def _label(node: Node, with_kind: bool = False) -> Text:
+    """One row of `tree`. View items start with the view's label for them; `with_kind` names the kind."""
+    item = getattr(node, "item", None)
+    text = Text()
+    if item is not None and item.label:
+        text.append(f"{item.label} ", "bc.muted")
+    elif with_kind and isinstance(node, ResourceNode):
+        text.append(f"{node.resource.kind.short} ", "bc.muted")
     if isinstance(node, ResourceNode):
         r = node.resource
-        text = Text.assemble((r.name, "bc.key"), "  ", render.status_text(r.status))
+        text.append_text(Text.assemble((node.segment, "bc.key"), "  ", render.status_text(r.status)))
         if r.info:
             text.append(f"  {r.info}", "bc.muted")
-        return text
-    if isinstance(node, ContainerNode):
-        return Text.assemble((node.segment, "bc.key"), "  ", render.status_text(node.container.status),
-                             (f"  {node.container.image}", "bc.muted"))
+    elif isinstance(node, ContainerNode):
+        text.append_text(Text.assemble((node.segment, "bc.key"), "  ", render.status_text(node.container.status)))
+        if item is None:
+            text.append(f"  {node.container.image}", "bc.muted")
+    elif isinstance(node, ViewItemNode):
+        text.append(node.segment, "bc.key")
+        if item.status is not None:
+            text.append_text(Text("  ").append_text(render.status_text(item.status)))
+    elif isinstance(node, ViewNode):
+        text.append_text(Text.assemble((node.segment, "bc.key"), (f"  {node.view.description}", "bc.muted")))
+    elif isinstance(node, ViewsNode):
+        text.append_text(Text.assemble((node.segment, "bc.value"), ("  Views", "bc.muted")))
+    else:
+        return _plain_label(node)
+    for name, value in _decorations(node):
+        text.append(f"  {name}: {value}", "bc.muted")
+    return text
+
+
+def _plain_label(node: Node) -> Text:
     if isinstance(node, KindNode):
         return Text.assemble((node.segment, "bc.value"), (f"  {node.kind.name}", "bc.muted"))
     if isinstance(node, AppNode):
@@ -349,33 +531,6 @@ def _label(node: Node) -> Text:
         return Text.assemble((node.segment, "bc.value"), ("  Applications", "bc.muted"))
     style = "bc.namespace" if isinstance(node, NamespaceNode) else "bc.env"
     return Text.assemble((node.segment, style), (f"  {node.type_label}", "bc.muted"))
-
-
-def cmd_view(session: Session, node: Node, args: dict[str, Any]) -> None:
-    views = session.views
-    if views is None:
-        raise ConfigError("No bcome/k8_hierarchy.yml in this project", hint="Define views there to use 'view'.")
-    if not args["name"]:
-        rows = [[Text(v.name, "bc.key"), Text(v.description, "bc.muted"),
-                 Text("default", "bc.highlight") if v.name == views.default_view else ""] for v in views.views]
-        session.out(render.title("views", node.path), render.table(["VIEW", "DESCRIPTION", ""], rows))
-        return
-    view = views.get(args["name"])
-    namespace = node.namespace_node
-    if namespace is None:
-        raise UsageError("Views render inside a namespace",
-                         hint=f"cd into a namespace first, or pass one: view {view.name} /env/namespace")
-    items = build_view(view, namespace.store)
-    session.out(render.tree(f"view {view.name}", namespace.path, [_view_branch(i) for i in items]))
-
-
-def _view_branch(item: ViewItem) -> render.Branch:
-    label = Text.assemble((item.label, "bc.muted"), " ", (item.name, "bc.key"))
-    if item.status is not None:
-        label.append_text(Text("  ").append_text(render.status_text(item.status)))
-    for name, value in item.decorators:
-        label.append(f"  {name}: {value}", "bc.muted")
-    return render.Branch(label, [_view_branch(c) for c in item.children])
 
 
 # --------------------------------------------------------------------------- inspect
@@ -552,6 +707,18 @@ def _log_sources(node: Node) -> list[tuple[Resource, str | None]]:
     """The pods (and a fixed container, if any) that `logs` reads for one target."""
     if isinstance(node, ContainerNode):
         return [(node.pod, node.container.name)]
+    if is_view_group(node):  # every pod (or container) anywhere below a view or an abstract item
+        found: list[tuple[Resource, str | None]] = []
+        waiting = list(node.children())
+        while waiting:
+            child = waiting.pop(0)
+            if isinstance(child, ContainerNode):
+                found.append((child.pod, child.container.name))
+            elif isinstance(child, ResourceNode) and child.resource.kind.name == "Pod":
+                found.append((child.resource, None))
+            else:
+                waiting += child.children()
+        return found
     if has_pods(node):
         return [(pod, None) for pod in _pods_of(node)]
     assert isinstance(node, ResourceNode)
@@ -646,7 +813,7 @@ def _namespace_path(node: Node) -> str:
 def cmd_logs(session: Session, node: Node, args: dict[str, Any]) -> None:
     follow = args["follow"] or (session.console.is_terminal and not args["no_follow"])
     targets = session.targets or [node]
-    if len(targets) > 1 or has_pods(targets[0]):
+    if len(targets) > 1 or has_pods(targets[0]) or is_view_group(targets[0]):
         _logs_of_pods(session, targets, args, follow)
         return
     node = targets[0]
@@ -901,7 +1068,7 @@ def cmd_exit(session: Session, node: Node, args: dict[str, Any]) -> None:
 
 def build_table() -> CommandTable:
     t = CommandTable()
-    loggable = either(is_container, kinds("Pod", *WORKLOADS, "Job"), has_pods)
+    loggable = either(is_container, kinds("Pod", *WORKLOADS, "Job"), has_pods, is_view_group)
     shellable = either(is_container, kinds("Pod", *WORKLOADS))
     specs = [
         Command("ls", "List what is here, with health", "Navigate", cmd_ls, (PATH, OUTPUT), many="ignore"),
@@ -909,13 +1076,8 @@ def build_table() -> CommandTable:
                 (Param("target", "Path to move to", positional=True, optional=True, completes="path"),), many="ignore"),
         Command("go", "Jump to anything by part of its name", "Navigate", cmd_go,
                 (Param("term", "Part of a name, or of a path", positional=True),), many="ignore"),
-        Command("tree", "Draw everything below a path", "Navigate", cmd_tree,
-                (PATH, Param("depth", "Levels to draw", type=int, default=3)), many="ignore"),
-        Command("view", "List views, or draw one from k8_hierarchy.yml", "Navigate", cmd_view,
-                (Param("name", "View name", positional=True, optional=True, completes="view"), PATH),
-                where="anywhere; drawing needs a namespace", per="namespace",
-                many=lambda args: "each" if args["name"] else "ignore",
-                selection_note="with a view name, draws it for each selected namespace"),
+        Command("tree", "Draw what is below a path; a namespace as one hierarchy (its default view, or workloads)",
+                "Navigate", cmd_tree, (PATH, Param("depth", "Levels to draw", type=int, default=3)), many="ignore"),
         Command("describe", "kubectl describe", "Inspect", cmd_describe, (PATH,),
                 applies=either(is_resource, is_container), where="a resource or container"),
         Command("yaml", "Show the resource as YAML", "Inspect", cmd_yaml, (PATH,),
@@ -939,7 +1101,7 @@ def build_table() -> CommandTable:
                   short="-a"),
             Param("previous", "Logs of the previous (crashed) container", flag=True, short="-p"),
             Param("max_pods", "Most pods to show at once on a namespace, an app or a pod list", type=int, default=20),
-        ), applies=loggable, where="a pod, container, workload or job; or a namespace, app or pod list",
+        ), applies=loggable, where="a pod, container, workload or job; or a namespace, app, pod list or view",
             many="together"),
         Command("shell", "Open a shell in a container", "Interact", cmd_shell, (
             PATH, CONTAINER, Param("command", "Shell to run", default="/bin/sh"),

@@ -20,7 +20,7 @@ my-project/
 | `networks.yml` | always; bcome refuses to start without it | [networks.yml](03-networks.md) |
 | `bcome-eks.yml` | at startup, if present | [Settings](04-settings.md) |
 | `bcome.yml` | at startup, only if `bcome-eks.yml` is absent | [Settings](04-settings.md) |
-| `k8_hierarchy.yml` | at startup, if present; used by `view` | [Views](07-views.md) |
+| `k8_hierarchy.yml` | at startup, if present; its views appear as `view/NAME` in every namespace, and `default_view` is what `tree` draws for a namespace | [Views](07-views.md) |
 | `plugins/*.py` | at startup, as code with your permissions (only run bcome in projects you trust); a broken plugin is reported and skipped | [Plugins](08-plugins.md) |
 
 ## Strict validation

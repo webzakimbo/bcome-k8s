@@ -39,6 +39,8 @@ from bcome.tree import (
     NamespaceNode,
     Node,
     ResourceNode,
+    ViewNode,
+    ViewsNode,
 )
 from bcome.ui import render
 
@@ -54,7 +56,7 @@ def _node_kinds(node: Node) -> set[str]:
     if isinstance(node, ResourceNode):
         return node.resource.kind.tokens
     labels = {AppNode: "app", AppsNode: "apps", NamespaceNode: "namespace", ClusterNode: "cluster",
-              ContainerNode: "container", KindNode: "kind"}
+              ContainerNode: "container", KindNode: "kind", ViewsNode: "views", ViewNode: "view"}
     return {label for cls, label in labels.items() if isinstance(node, cls)}
 
 

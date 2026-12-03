@@ -14,7 +14,7 @@ This guide was installed with `bcome guide`. Re-run `bcome guide --force` after 
 | [Settings](04-settings.md) | `bcome-eks.yml`: kubeconfig, binaries, protected environments, app labels |
 | [Navigation](05-navigation.md) | Paths, kinds, related resources, apps, `go`, completion |
 | [Commands](06-commands.md) | Every built-in command |
-| [Views](07-views.md) | Custom resource trees in `k8_hierarchy.yml` |
+| [Views](07-views.md) | Your own hierarchies in `k8_hierarchy.yml`, as places you can walk and act on |
 | [Plugins](08-plugins.md) | Writing your own commands in Python |
 | [Troubleshooting](09-troubleshooting.md) | Common errors and their fixes |
 
