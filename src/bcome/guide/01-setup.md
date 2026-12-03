@@ -16,7 +16,15 @@ bcome checks for `kubectl` and `aws` when it first needs them and tells you if e
 
 ## Install bcome
 
-From the Git repository (needs an SSH key with access to it):
+From a release (recommended: pins the version, so every machine gets the same bcome):
+
+```sh
+pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.2.0"
+```
+
+Releases are tagged `vMAJOR.MINOR.PATCH`; the list, and what changed in each, is on the repository's [Releases page](https://github.com/webzakimbo/bcome-k8s/releases) and in its `CHANGELOG.md`. `bcome --version` shows which one you have. Projects whose plugins need a particular release can say so in their README and install with that tag.
+
+The latest `main`, unreleased (over SSH, or with `https://github.com/` instead):
 
 ```sh
 pipx install "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"
@@ -29,7 +37,7 @@ git clone git@github.com:webzakimbo/bcome-k8s.git
 pipx install --force ./bcome-k8s
 ```
 
-Upgrade by running the same install command with `--force`.
+Upgrade by running the same install command with `--force`, with the new tag if you pin one.
 
 The command is called `bcome`. If another command of that name is installed through pipx, installing this one with `--force` replaces it. To share a project directory with other tools that read it, see [Project layout](02-project-layout.md#sharing-a-project-with-other-tools).
 

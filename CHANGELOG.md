@@ -1,0 +1,28 @@
+# Changelog
+
+Releases are git tags (`vX.Y.Z`). Pin one with:
+
+```sh
+pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
+```
+
+## 0.2.0
+
+First public release. bcome is a navigable console and CLI for AWS EKS clusters, and a framework for adding your own commands as Python plugins. See the [user guide](src/bcome/guide/README.md).
+
+**Using it**
+
+- Every environment, namespace, app, resource and container has one path, like a filesystem: `/prod/shop/app/checkout/deploy/checkout`. `ls` shows health at every level; `tree`, `go` and Tab completion move you around.
+- Inspect and act where you are: `describe`, `yaml`, `env`, `decode` (secrets), `events`, `logs` (one pod, or every pod of an app or namespace in one stream), `shell`, `exec`, `tunnel`, `restart`, `scale`, `trigger`.
+- `k` and `helm` open kubectl and Helm shells already scoped to the cluster and namespace you are in, or run one command.
+- `workon` selects paths, across namespaces and environments; commands given no path then act on all of them.
+- Protected environments ask you to type their name before anything changes.
+- `help`, `help COMMAND` and `COMMAND --help` say what each command does and where it applies. Errors and warnings go to stderr, so piped output stays clean.
+
+**Extending it**
+
+- Project plugins in `bcome/plugins/*.py`, written against `bcome.plugins`: commands scoped by environment, namespace, kind, name or label, with helpers for kubectl, aws, tunnels, HTTP, prompts and confirmation, and `many=` / `per=` to say how they act on a selection.
+- `bcome.testing` runs plugins against an in-memory cluster, so they can be tested without one.
+- Views in `bcome/k8_hierarchy.yml` draw custom resource trees.
+
+**Requirements:** Python 3.12+, kubectl, AWS CLI v2; Helm 3 for the `helm` command.

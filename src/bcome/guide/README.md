@@ -21,7 +21,8 @@ This guide was installed with `bcome guide`. Re-run `bcome guide --force` after 
 ## Quick start
 
 ```sh
-pipx install "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"   # see Setup for other options
+pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.2.0"   # a release; see Setup for other options
+# or the latest main: pipx install "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"
 cd my-project
 mkdir -p bcome
 $EDITOR bcome/networks.yml       # declare at least one cluster, see networks.yml

@@ -8,7 +8,8 @@ A console and CLI for browsing and operating AWS EKS clusters. You describe your
 ## Install
 
 ```sh
-pipx install "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"
+pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.2.0"   # a release (see CHANGELOG.md)
+pipx install "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"           # or the latest main
 # or from a checkout:
 pipx install --force --python "$(uv python find --managed-python 3.12)" .
 ```

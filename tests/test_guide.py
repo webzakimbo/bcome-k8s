@@ -184,6 +184,12 @@ class TestInstallSource:
         assert pip_url in guide_text("01-setup.md")
         assert f"git clone {self.REPO}" in guide_text("01-setup.md")
 
+    def test_the_pinned_install_example_names_the_current_release(self) -> None:
+        from bcome import __version__
+        pinned = f"git+https://github.com/webzakimbo/bcome-k8s.git@v{__version__}"
+        assert pinned in guide_text("01-setup.md")
+        assert f"## {__version__}" in (Path(__file__).parents[1] / "CHANGELOG.md").read_text()
+
     def test_package_metadata_points_at_the_repository(self) -> None:
         pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text()
         assert 'Repository = "https://github.com/webzakimbo/bcome-k8s"' in pyproject

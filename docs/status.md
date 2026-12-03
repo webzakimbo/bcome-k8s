@@ -6,7 +6,7 @@ Last updated: 3 December 2026. Update this file whenever a piece of work starts,
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published.
 - **Tests:** 771 pass, coverage 96.8% (gate: 85%).
-- **Version:** `0.2.0.dev0`. It hasn't been bumped through any of the changes so far.
+- **Version:** `0.2.0`, the first tagged release (`v0.2.0`). Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 
 ### Done
@@ -46,7 +46,6 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 | A stalled rollout reads as healthy | Deployment status compares ready with desired replicas and ignores rollout conditions (`k8s/model.py`), so a rollout stuck with the old replicas still serving shows green. Found by the 3 December research |
 | From the SRE workflow research (3 December) | Four gaps that fit the tool's premise and that kubectl, k9s and stern don't already close: working across environments (compare, verify a version everywhere, ordered changes; plugins can't attach above a cluster); getting from a Kubernetes object to the AWS resource behind it; status, relations and navigation for custom and cluster-scoped kinds, which plugins can't add; and a record, a preview, hooks and composition around commands. The report and its notes are in `reports/` and `research_notes/`. Not yet decided what to build |
 | Phase 3 | Read the cluster with an in-process client (token via boto3/STS), removing the ~0.5–1 s token delay per call. Add `bcome ctx` to hand bcome's context to other tools. Optional: a Textual full-screen browse mode, cross-environment comparisons |
-| Release hygiene | Version bumps and a changelog; possibly a tag per release |
 
 ## Next step when resuming
 

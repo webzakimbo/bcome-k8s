@@ -87,11 +87,15 @@ Edit `src/bcome/guide/*.md`. Every example block marked `# bcome/networks.yml`, 
 
 ## Releasing
 
-There is no PyPI release. Users install from GitHub or a clone:
+There is no PyPI release. Releases are git tags on `git@github.com:webzakimbo/bcome-k8s.git`, `vMAJOR.MINOR.PATCH`, with a GitHub release carrying the changelog entry. Users pin one with `pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"`.
 
-1. Commit and push to `main` on `git@github.com:webzakimbo/bcome-k8s.git`.
-2. Users run `pipx install --force "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"`. If PyPI is blocked: pull the clone, then `UV_OFFLINE=1 pipx install --force --python "$(uv python find --managed-python 3.12)" <clone>`. Projects may wrap this in a script of their own.
-3. Bump `version` in `pyproject.toml` and `src/bcome/__init__.py` when the plugin API changes, so projects can tell versions apart.
+1. Set the version in `pyproject.toml` and `src/bcome/__init__.py` (no `.dev` suffix), and in the pinned install examples in `README.md`, `src/bcome/guide/01-setup.md` and `src/bcome/guide/README.md`. `test_guide.py` checks the setup guide and the changelog.
+2. Add a `## X.Y.Z` section at the top of `CHANGELOG.md`: what changed for users and for plugin authors, and anything that needs action on upgrade.
+3. Run the full suite, commit, and push to `main`.
+4. Tag and publish: `git tag -a vX.Y.Z -m "bcome X.Y.Z"`, `git push origin vX.Y.Z`, then `gh release create vX.Y.Z --title "bcome X.Y.Z" --notes-file <that changelog section>`.
+5. Versioning: bump MINOR when the plugin API or a command changes, PATCH for fixes, and MAJOR when a plugin or project file written for the previous release would stop working. Projects can then tell from the version whether their plugins will run.
+
+Until a release is cut, `main` may carry `X.Y.Z.dev0`. If PyPI is blocked, install from a clone checked out at the tag: `UV_OFFLINE=1 pipx install --force --python "$(uv python find --managed-python 3.12)" <clone>`.
 
 ## Debugging
 

@@ -182,3 +182,7 @@ Decided by the user on 3 December 2026, ahead of publishing the repository on Gi
 - **Licence:** MIT (`LICENSE`, declared in `pyproject.toml`).
 - **No real organisation's details:** names, cluster names, account IDs, namespaces, service names and hostnames from any user's systems never go into code, tests, docs or commit messages. Examples use neutral names: environments `dev` and `prod` on `demo-dev-cluster` and `demo-prod-cluster`, accounts `123456789012` and `210987654321`, namespace `shop`, app `checkout`. Recorded in the steering rules.
 - **The agent's dev-only rule (D20) keeps its real target out of the repository:** the cluster and account it may contact are in `.kiro/steering/local.md`, which is gitignored.
+
+## D33. Releases are git tags, with a changelog
+
+Decided on 3 December 2026 so users can pin a version. There is no PyPI package; a release is a tag `vX.Y.Z` on the public repository with a GitHub release, and `CHANGELOG.md` says what changed. MINOR changes with the plugin API or commands, PATCH with fixes, MAJOR when a project's plugins or files would stop working. The steps are in `docs/development.md#releasing`, and `test_guide.py` checks that the setup guide's pinned install and the changelog name the current version. This replaces the open "release hygiene" item.
