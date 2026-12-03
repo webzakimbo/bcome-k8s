@@ -21,7 +21,7 @@ my-project/
 | `bcome-eks.yml` | at startup, if present | [Settings](04-settings.md) |
 | `bcome.yml` | at startup, only if `bcome-eks.yml` is absent | [Settings](04-settings.md) |
 | `k8_hierarchy.yml` | at startup, if present; used by `view` | [Views](07-views.md) |
-| `plugins/*.py` | at startup; a broken plugin is reported and skipped | [Plugins](08-plugins.md) |
+| `plugins/*.py` | at startup, as code with your permissions (only run bcome in projects you trust); a broken plugin is reported and skipped | [Plugins](08-plugins.md) |
 
 ## Strict validation
 

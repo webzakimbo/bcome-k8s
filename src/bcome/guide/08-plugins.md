@@ -2,6 +2,8 @@
 
 Plugins add your own commands. A plugin is a Python file in `bcome/plugins/`; bcome loads every one at startup. Plugin commands get completion and `help`, and work from your own shell, like built-in ones.
 
+**Plugins are code you run.** bcome imports every `bcome/plugins/*.py` of the project it finds when it starts, before you type anything, and that code runs with your permissions: your AWS credentials and SSO session, your kubeconfig, your files and your network. Only run bcome in project directories you trust, and review changes to plugins as you would any code that can act on your clusters. A checkout someone sent you, or a branch you are reviewing, can run its plugins the moment you start bcome inside it.
+
 ## The smallest plugin
 
 ```python
