@@ -16,6 +16,17 @@ PALETTE: dict[str, str] = {
     "red": "#dc322f",
     "white": "#ffffff",
     "grey": "#808080",
+    # Base tones, darkest to lightest: surfaces, borders and secondary text. On a
+    # dark background base03/base02 are surfaces and base01 is dim text; on a light
+    # one base3/base2 and base1 take those roles.
+    "base03": "#002b36",
+    "base02": "#073642",
+    "base01": "#586e75",
+    "base00": "#657b83",
+    "base0": "#839496",
+    "base1": "#93a1a1",
+    "base2": "#eee8d5",
+    "base3": "#fdf6e3",
 }
 
 _P = PALETTE

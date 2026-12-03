@@ -134,7 +134,7 @@ Every place has exactly one path. Nodes are built lazily and cached.
 
 ## Output (`ui/`)
 
-- **`theme.py`:** the only place colours exist: the Solarized `PALETTE`, the rich `THEME` (`bc.*` styles) and `PROMPT_STYLES`. `make_console` disables colour when output isn't a terminal or `NO_COLOR` is set, and uses 240 columns when piped.
+- **`theme.py`:** the only place colours exist: the Solarized `PALETTE` (the accents, plus the eight base tones `base03`–`base3` for surfaces, borders and secondary text, not yet used by any style), the rich `THEME` (`bc.*` styles) and `PROMPT_STYLES`. `make_console` disables colour when output isn't a terminal or `NO_COLOR` is set, and uses 240 columns when piped.
 - **`render.py`:** title lines and trees (glyphs `▐▆`, `├───╸`, `└───╸`); tables (identifier columns never wrap, only the last column does); key/value grids; `✗ / ! / ✓` messages; `stream_line` for lines from several sources; `busy`, the spinner.
 - **Escaping:** text from clusters is always a `rich.text.Text`, never markup. `ctx.out(str)` prints literally and unwrapped.
 
