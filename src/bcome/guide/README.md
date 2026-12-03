@@ -21,7 +21,7 @@ This guide was installed with `bcome guide`. Re-run `bcome guide --force` after 
 ## Quick start
 
 ```sh
-pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.3.0"   # a release; see Setup for other options
+pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.3.1"   # a release; see Setup for other options
 # or the latest main: pipx install "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"
 cd my-project
 mkdir -p bcome

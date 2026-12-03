@@ -6,7 +6,7 @@ Releases are git tags (`vX.Y.Z`). Pin one with:
 pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 ```
 
-## Unreleased
+## 0.3.1
 
 - Documentation describes bcome on its own terms; no change in behaviour, file names or settings.
 

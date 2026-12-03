@@ -6,7 +6,7 @@ Last updated: 3 December 2026. Update this file whenever a piece of work starts,
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published.
 - **Tests:** 771 pass, coverage 96.8% (gate: 85%).
-- **Version:** `0.3.0` (`v0.3.0`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
+- **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 
 ### Done

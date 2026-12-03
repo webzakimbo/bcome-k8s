@@ -19,7 +19,7 @@ bcome checks for `kubectl` and `aws` when it first needs them and tells you if e
 From a release (recommended: pins the version, so every machine gets the same bcome):
 
 ```sh
-pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.3.0"
+pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.3.1"
 ```
 
 Releases are tagged `vMAJOR.MINOR.PATCH`; the list, and what changed in each, is on the repository's [Releases page](https://github.com/webzakimbo/bcome-k8s/releases) and in its `CHANGELOG.md`. `bcome --version` shows which one you have. Projects whose plugins need a particular release can say so in their README and install with that tag.
