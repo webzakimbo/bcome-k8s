@@ -6,6 +6,12 @@ Releases are git tags (`vX.Y.Z`). Pin one with:
 pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 ```
 
+## 0.2.1
+
+Documentation only; no change to commands, plugins or configuration.
+
+- The plugin guide and the project layout page now say that plugins are code that runs with your permissions (your AWS credentials and SSO session, your kubeconfig, your files) as soon as bcome starts in a project, so bcome should only be run in project directories you trust.
+
 ## 0.2.0
 
 First public release. bcome is a navigable console and CLI for AWS EKS clusters, and a framework for adding your own commands as Python plugins. See the [user guide](src/bcome/guide/README.md).
