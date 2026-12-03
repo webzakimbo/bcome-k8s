@@ -95,6 +95,16 @@ This is the user's first priority, and where most of the design work is.
 
 A pane, toggled with one key, lists each action as a block: the argv bcome ran, the time it took, its exit status and its output. Each block can be copied or run again. lazygit's command log and Warp's blocks are the models. It also answers "what did that button actually do?", which matters most for changes.
 
+### A command line
+
+Decided in D38: the interface is complete on its own, without dropping back to the shell.
+
+- **Opening it:** `:` opens a line at the bottom, at the place shown, with the shell's completion of commands, paths and options.
+- **Running:** the line goes through `Session.run_line`, so any bcome command runs, plugin commands included, with the same parsing, confirmation and errors as the shell.
+- **Output:** each command becomes a block in the command log pane, which opens if it is closed. A command that changes the place (`cd`, `go`) moves the view instead.
+- **Commands that need the terminal** (`exec`, `shell`, `edit`, `k` and `helm` with no arguments) suspend the full-screen view and return to it.
+- **History:** the line keeps its own history file, as the tool shells do.
+
 ### Mouse, with keyboard parity
 
 - **Mouse:** click selects, double-click opens, the wheel scrolls, hover highlights rows, and the pointer becomes a hand over clickable things (iTerm2 3.7 or later).
@@ -131,7 +141,7 @@ A pane, toggled with one key, lists each action as a block: the argv bcome ran, 
 - **Keeping your place:** rows are kept by identity, not position, so a replaced pod doesn't move the cursor. When you scroll away from the newest log lines, the pane pauses and offers "↓ 12 new". mddog keeps position by content across reloads in the same way.
 - **Logs in a pane:** the multi-pod streams `logs` already has (`Backend.stream`), with the same per-pod colours, follow by default, and pausing when scrolled.
 - **The cost:**
-  - Each refresh is a `kubectl` call, and each call costs about 0.5–1 s of token fetching today. Phase 3 (an in-process client) would remove that.
+  - Each refresh is a `kubectl` call, and each call costs about 0.5–1 s of token fetching today. Phase 3 (an in-process client) would remove that, and comes after the interface (D38).
   - Until then, refresh intervals are seconds rather than sub-second.
   - Refreshes run in worker threads that drop stale results, so the screen never waits on the cluster.
   - Watching (`kubectl get -w`) instead of polling is worth trying later.
@@ -141,7 +151,7 @@ A pane, toggled with one key, lists each action as a block: the argv bcome ran, 
 
 ### Launching it
 
-A new built-in command, provisionally `ui`, opens the full-screen view at the current place (or at a path: `bcome demo-dev/shop ui`).
+A new built-in command, `ui` (D38), opens the full-screen view at the current place (or at a path: `bcome demo-dev/shop ui`).
 
 - **Taking turns with the shell:** the shell (D4) stays the default. The Textual app runs after prompt_toolkit's `prompt()` returns, and exit drops back to the prompt at the place the user reached. This was checked headless in one process; it must be checked in a real iTerm2 session before building on it.
 - **Without the extra:** `ui` stops with a `BcomeError` whose hint says how to install `bcome-eks[ui]`, the same pattern D36 chose for MCP.
@@ -200,7 +210,7 @@ D5 keeps the core at four dependencies, so the interface is an optional extra.
 
 | Option | For | Against |
 |---|---|---|
-| **Textual 8.2.8, pinned, in `bcome-eks[ui]`** (recommended) | Has the pieces this design needs: panes, a fuzzy palette, hover with enter and leave, drag, animation, tables, trees, tabs, sparklines, charts via plotext, workers, Pilot tests. Adds five pure-Python packages on top of rich. Renders rich objects, so existing renderers carry over | One maintainer since the company closed in 2025, no release since June 2026, two major versions in early 2026. Derived colour shades must be overridden to keep the palette rule |
+| **Textual 8.2.8, pinned, in `bcome-eks[ui]`** (decided, D38) | Has the pieces this design needs: panes, a fuzzy palette, hover with enter and leave, drag, animation, tables, trees, tabs, sparklines, charts via plotext, workers, Pilot tests. Adds five pure-Python packages on top of rich. Renders rich objects, so existing renderers carry over | One maintainer since the company closed in 2025, no release since June 2026, two major versions in early 2026. Derived colour shades must be overridden to keep the palette rule |
 | prompt_toolkit full-screen | No new dependency, exact palette, the same library as the shell | Every table, tree, palette, hover state, animation and test helper written by us: a much larger build for a worse result |
 | Hand-written terminal layer, as mddog does in Rust | Full control | Duplicates prompt_toolkit, at Python speed, with everything to test |
 | urwid, pytermgui, newer libraries | | No hover styling, archived, or too young |
@@ -234,14 +244,19 @@ Each step is useful on its own. The first is shared with the MCP plan.
    This settles the coexistence, palette and hover questions before more is built. A decision entry records the outcome.
 3. **Browse:** the three regions, breadcrumb, details with relations, jump labels, history, palette, key bar, `?`, and the behaviour contract with its tests.
 4. **Live:** interval refresh with age and staleness, keeping place, logs in a pane.
-5. **Act:** actions with scaled confirmation, suspend for `exec`/`shell`/`edit`/`k`, the command log.
+5. **Act:** actions with scaled confirmation, suspend for `exec`/`shell`/`edit`/`k`, the command log, the `:` command line.
 6. **Problems:** a pane listing findings across what is in view, with `@check` when it exists (MCP plan step 2).
 7. **Later:** iTerm2's tab progress and status dot, pixel charts in their own extra, watching instead of polling.
 
+## Decided
+
+Recorded as D38 (3 December 2026):
+
+- **The command is `ui`.**
+- **Textual, as the optional extra `bcome-eks[ui]`.** Its maintenance risk is accepted, with the line shell as the fallback.
+- **Phase 3 (the in-process client) comes after the interface.** Refreshes every few seconds are enough to start.
+- **The interface has its own command line** (`:`), so it is complete on its own.
+
 ## Open questions
 
-- **The command's name.** `ui`, `browse`, `view` (free since D34), or opening full-screen when `bcome` starts with no arguments in iTerm2?
-- **Textual or prompt_toolkit.** The recommendation is Textual, as an extra. Is its maintenance risk acceptable, given the line shell stays as the fallback?
-- **How live is live enough.** Refresh every few seconds costs a token call per cluster each time until phase 3. Is phase 3 (the in-process client) needed before the interface feels right, or after?
-- **Does the shell live inside it?** A command line at the bottom of the full-screen view (`:` runs any bcome command, output in a pane) would make the interface complete on its own, at the cost of a second place to type commands.
 - **Other terminals.** Designing for iTerm2 alone keeps the work smaller. The features used are common to modern terminals (kitty, Ghostty, WezTerm), but nothing else will be tested.

@@ -215,3 +215,14 @@ Decided by the user on 3 December 2026, from the research in `reports/bcome MCP 
 ## D37. The palette includes Solarized's base tones
 
 Decided by the user on 3 December 2026, while researching a full-screen interface. `PALETTE` in `ui/theme.py` held only Solarized's accents (plus a plain white and grey), which is enough for coloured text on the user's own background but not for a designed interface: surfaces, raised panels, borders, selection and secondary text need the eight base tones, `base03` (darkest) to `base3` (lightest). They are added under their Solarized names. On a dark background `base03`/`base02` are surfaces and `base01` is secondary text; on a light one `base3`/`base2` and `base1` take those roles, so whatever uses them must know which background it is on. No existing style uses them yet, so current output is unchanged. Colours still exist only in `theme.py`.
+
+## D38. `bcome ui`: a full-screen interface on Textual, with its own command line
+
+Decided by the user on 3 December 2026, from the research in `reports/bcome full-screen interface.md`. Not yet built.
+
+- **The command is `ui`.** A built-in that opens a full-screen, mouse-driven, live view at the current place or a given path (`bcome demo-dev/shop ui`). The line shell (D4) stays the default; the two take turns in one process, and leaving `ui` returns to the prompt at the place reached.
+- **Built on Textual, as an optional extra** (`bcome-eks[ui]`), pinned to one exact version. The core install keeps its dependencies (D5); `ui` without the extra stops with a hint saying how to install it, as D36 does for `mcp`. Textual's single maintainer is an accepted risk: screens use a thin layer of our own, and the line shell remains a complete fallback.
+- **It has a command line.** `:` opens a line at the bottom that runs any bcome command through `Session.run_line`, with the shell's completion, at the place shown. Output goes to the command log pane; commands that need the terminal (`exec`, `shell`, `edit`, `k` and `helm` with no arguments) suspend the full-screen view and come back to it. So the interface is complete on its own, while one command table (D3) still serves both.
+- **The in-process cluster client (phase 3) comes after.** Until then refreshes cost a token call per cluster and run every few seconds in worker threads, never blocking the screen.
+- **It shares the MCP plan's first step** (D36): nodes, objects and findings as data, with stalled rollouts fixed, comes before the interface is built.
+- **Colours come only from `PALETTE`** (D37): the Textual theme is built in `ui/theme.py`, its derived shades overridden, and a test checks that every colour the interface resolves is in the palette.
