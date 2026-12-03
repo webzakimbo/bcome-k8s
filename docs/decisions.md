@@ -1,0 +1,184 @@
+# Design decisions
+
+Each entry says what was decided and why. Newest at the bottom. Change a decision by adding a new entry that replaces it, not by editing history.
+
+## D1. A small core: one way to move, one address, one command list
+
+The navigation and console are built around four rules, because consoles of this kind become confusing when they break them:
+
+- one way to change what you see (`cd`), not several overlapping modes;
+- a unique address for every resource;
+- a real shell, where any name (hyphens included) can be typed;
+- one list of commands that dispatch, help and completion all read.
+
+The project files (`bcome/`) and the view file format (`k8_hierarchy.yml`) are documented formats, kept stable so projects don't have to change them.
+
+## D2. One path per thing, like a filesystem
+
+`env/namespace/kind/name/related…/container`, with kubectl short names for kinds. There is no focus mode. Related resources (`deploy/x/<pod>`) give drill-down, and views are only for drawing (`view NAME`), never a mode you are in.
+
+## D3. One command table for shell, CLI, help and completion
+
+Commands are declared once with typed `Param`s and an `applies` predicate. This keeps dispatch, menus and the console from drifting apart, and it makes `bcome PATH COMMAND …` and the shell behave identically.
+
+## D4. A real shell, not a Python REPL
+
+prompt_toolkit with `shlex` parsing, Tab completion of commands, paths, options and plugin arguments, history, an environment-coloured prompt, and a toolbar. A Python REPL would force identifier-safe names and side effects in `__repr__`.
+
+## D5. kubectl and the aws CLI, not client libraries (for now)
+
+Every cluster call goes through `kubectl`, and every AWS call through the `aws` CLI. There is no boto3 and no Kubernetes Python client, even for plugins (`ctx.aws`).
+
+- **Why:** fewer dependencies in the user's pipx environment, the same credential chain users already have, and exactly the behaviour users see with kubectl.
+- **Cost:** about 0.5–1 s per kubectl call, spent getting a token from `aws eks get-token`. Mitigated by loading a namespace in one call and caching.
+- **Future:** phase 3 may replace reads with an in-process client (see [status.md](status.md)).
+
+## D6. No token in argv or on disk
+
+The kubeconfig bcome writes (`~/.kube/bcome-eks`, its own file) uses the `aws eks get-token` exec plugin. A `--token` argument would show in process listings, and a stored token would sit on disk in plain text. bcome never touches `~/.kube/config`.
+
+## D7. Strict configuration
+
+Unknown keys, wrong types and missing fields stop bcome at startup with the file, key and what was expected. A typo that is silently ignored is hard to find.
+
+## D8. Users never see tracebacks
+
+Only `BcomeError` subclasses cross into the session. Each has a message and an optional hint (`→ …`). Anything else is an "Internal error", with the traceback available under `--debug`.
+
+## D9. Solarized palette, one definition
+
+The colours are the Solarized palette, defined only in `ui/theme.py`. Text from clusters is rendered as `Text`, never as markup, so names and messages containing `[...]` are shown as they are.
+
+## D10. Protected environments
+
+Changes (`writes=True` commands, `ctx.confirm`) in a protected environment require typing the environment's name. Anything else, or no terminal, cancels. Protection can be set in `networks.yml` (`protected: true`) or in settings (`protected: [prod]`, see D12).
+
+## D11. Plugins are scoped, project-owned, and use a public API only
+
+- **Location:** project commands live in the project (`<project>/bcome/plugins/`), never in this repository. The tool knows nothing about any one project.
+- **Scoping:** commands are scoped by a `Selector`, so one name (`api`) can be registered per service. A plugin can't shadow a built-in.
+- **Public API:** plugins import only `bcome.plugins` (and `bcome.errors`), so the internals can change.
+- **Failures:** a broken plugin is reported as a warning and skipped.
+
+## D12. `bcome/bcome-eks.yml` for settings other tools don't understand
+
+Other tools may read `networks.yml` and `bcome.yml` from the same project directory and reject keys they don't know. So bcome reads `bcome-eks.yml` when it exists (instead of `bcome.yml`), and settings only bcome knows (`protected`, `app_labels`) go there.
+
+## D13. Apps as a first-class grouping
+
+`/env/ns/app/<name>` groups everything belonging to one application. It uses labels (`app_labels`, default `app.kubernetes.io/name`, `app`, `k8s-app`), then selectors and routing. This is where service-level plugin commands naturally attach, and it matches how people think about services.
+
+## D14. The user guide ships in the package and is tested
+
+`bcome guide` installs it into any workspace, so docs match the installed version. Tests load every example and require every command, setting, cluster field, retrieval type and `ctx` member to be documented, so the guide can't silently drift.
+
+## D15. `bcome.testing` is public
+
+Projects test their plugins with `PluginSession` and `FakeBackend` against their real `bcome/` directory, without a cluster. Project plugin tests live in the project (D11).
+
+## D16. `cd` goes anywhere, including containers and other leaves
+
+An earlier version refused, but containers are exactly where `logs`, `shell`, `exec` and `env` are most useful without a path.
+
+## D17. `logs` follows by default at a terminal, and picks the app container
+
+`logs` shows the last 100 lines and keeps streaming, but only when output is a terminal, so pipes and scripts don't hang. With no `-c`, it uses the `kubectl.kubernetes.io/default-container` annotation, or else the only non-init container, so Kuma or Datadog sidecars don't interleave. `-a` shows every container and raises `--max-log-requests`.
+
+## D18. `login` follows the AWS profile chain
+
+Environment profiles are often chained roles (`role_arn` + `source_profile`) with no SSO settings of their own, and `aws sso login --profile <chained>` fails. `login` and the expired-session hint resolve the chain to the profile that holds the SSO settings.
+
+## D19. Secrets go over stdin
+
+`ctx.kubectl(args, input=…)` exists so plugins can pass tokens and passwords to a pod without command-line arguments, pod specs, logs or the screen. A project's RDS plugin, for example, uses it to write a 0600 pgpass file. The input is never logged.
+
+## D20. Agents work on dev only
+
+AI agents working on this tool, or on projects that use it, may only contact the dev environment, and must ask before changing anything there. Other environments are run by people. Recorded in `.kiro/steering/`.
+
+## D21. `k` opens a kubectl shell
+
+`k` with no arguments opens a sub-shell where every line is a kubectl command. `k ARGS…` still runs one command, for scripts and quick use.
+
+- **Scope is the cluster and namespace of where you are,** shown in the prompt (`dev store kubectl ❯`). Deeper levels (a deployment, a pod) scope to their namespace. Injecting a resource or a label selector into arbitrary kubectl lines would mean guessing kubectl's grammar; completion offers the names instead.
+- **A backslash runs a bcome command** (`\ls`, `\cd PATH`), and `\q`, `\?`, `\r` are shortcuts. A fixed list of passed-through names (such as `tree`) would clash with kubectl plugins such as `kubectl tree`; a prefix can't.
+- **Pipes:** kubectl is still called with an argv list. Only the text the user typed after `|` goes to `sh -c`, so the rule about shell strings holds for everything bcome builds itself.
+- **`k` is verbatim:** every word after it reaches kubectl untouched. Before this, `k -n kube-system get pods` and `k exec pod -- ls` were rejected by the option parser.
+
+## D22. kubectl changes are confirmed in protected environments
+
+This closes a gap in D10: `k delete …` in a protected environment ran without asking, while `restart` asked. Now `k` and the kubectl shell confirm any command that isn't on a list of read verbs (`get`, `describe`, `top`, `rollout status`, …) or in-pod verbs (`logs`, `exec`, `port-forward`, `cp`, as the built-in `logs`, `shell` and `exec` don't ask either). Unknown verbs and kubectl plugins count as changes; `--dry-run` and `--help` don't. The answer is read as for `restart`, `scale` and `trigger`: a script that sends nothing is refused, and one that sends the environment's name confirms (D29).
+
+## D23. Diagnostics go to stderr
+
+Errors, warnings, hints and the waiting spinner are written to stderr; a command's output goes to stdout. Before this an error went into whatever stdout was piped to, so `bcome ls … -o json | jq` got error text. `Session.report` is the one way to print a diagnostic. `ctx.warning` in plugins goes there too. Tests and `bcome.testing` keep a single console, so `run()` still returns everything a user would see.
+
+## D24. Helm gets the same shell as kubectl
+
+`helm` opens a shell built from the same loop as `k` (D21), with the same scope rule, prompt, pipes and backslash commands; `helm ARGS…` runs one command. helm is pointed at bcome's own kubeconfig and context, so it uses the same exec-plugin login (D6) and nothing new is stored.
+
+- **Confirmation** in protected environments (D22) covers `install`, `upgrade`, `uninstall`, `rollback`, `test` and unknown plugins.
+- **One shell at a time:** a shell opened inside a shell is a mode inside a mode, so it is refused; one command for the other tool works behind a backslash.
+- **Not built in:** chart and repository orchestration driven by project metadata. Projects that want it can write a plugin.
+
+## D25. `logs` on several pods runs one kubectl per pod
+
+At a namespace, an app or a pod list, `logs` starts `kubectl logs pod/NAME` for every unfinished pod and prints the lines together, each with its pod in a colour of its own.
+
+- **Why not one `kubectl logs -l selector`:** an app's pods aren't always describable by one selector (different label keys, first key wins), and a namespace has no selector that means "everything". One process per pod is also the exact command already proven for a single pod.
+- **Cost:** a process and a token for each pod, so there is a limit (20, `--max-pods`). Past it, `logs` refuses and says how to narrow down.
+- **Lines are read by bcome,** not left to share the terminal, so they never interleave mid-line and can carry the pod's name and colour.
+- **Workloads are unchanged:** `logs` on a deployment is still `kubectl logs deployment/x`, which picks one pod. Whether that should also show every pod is open (see [status.md](status.md)).
+
+## D26. The cache is dropped after a change, not refreshed
+
+When a command that changes the cluster succeeds (a `writes=True` command, or a kubectl or helm line classed as a change), bcome forgets what it cached for that namespace. It fetches nothing at that moment: the next command that looks pays for one read. Refreshing eagerly would cost a second after every write, including each line of a run of kubectl changes.
+
+`cwd` may then point at a node that was replaced, so the next command re-resolves it by path first. That step tolerates a cluster that can't be reached, otherwise an expired login right after a write would stop `login` itself from running.
+
+## D27. Waiting is shown, by the main thread only
+
+Every kubectl or aws call that bcome waits on shows a spinner naming the call, on stderr, when stderr is a terminal. A call takes half a second to a second (D5), longer on first contact, and a silent wait looks like a hang. Calls made from Tab completion's thread stay silent, because the prompt owns the screen then.
+
+## D28. Every command answers `--help` and `-h`
+
+`COMMAND --help` shows what `help COMMAND` shows, before any check of where the command applies and before any confirmation. Two exceptions keep flags from being stolen: `k` and `helm` pass everything on, so `k --help` is kubectl's help; and for commands that carry another command line (`exec`), only a leading `--help` counts.
+
+## D29. Confirmation is read from standard input, terminal or not
+
+This replaces the words "or no terminal" in D10. A protected change is confirmed by the environment's name arriving on standard input. bcome does not check that standard input is a terminal: `echo prod | bcome prod/store/deploy/catalog-api restart` confirms, and a script that sends nothing, or anything else, changes nothing.
+
+- **Why:** running without a terminal is a valid way to operate bcome (pipelines, scheduled jobs, other tools driving it). Typing the name guards against acting on the wrong environment by accident; a script that sends the name has stated its target as deliberately as a person would.
+- **Stricter rules are a project's to add:** a plugin command can refuse to run without a terminal, or apply any other rule of its own, before it calls `ctx.confirm`. bcome has no hook yet for putting such a rule around a built-in command.
+- **Found by:** the 3 December research, which showed the guide and D22 saying a change was always refused without a terminal when the code had never done that. The guide and D22 now say what the code does.
+
+## D30. The definition of done covers generality and documentation, not only tests
+
+Set by the user on 3 December 2026, as part of the operating model for this repository (recorded in `.kiro/steering/project.md`). A change is done when, in addition to passing tests with coverage:
+
+1. **It is general and extensible.** It works for every user, and whatever varies between teams is reached through an extension point rather than hard-coded. bcome's premise is an easier surface plus a framework for layering domain tooling; a feature that serves one project, or that a project cannot extend, works against the second half.
+2. **It is documented for the user where they will look.** Runnable things in the CLI itself (`help`, `help COMMAND` with `where:`, `--help`, completion); techniques and patterns in the user guide.
+3. **The framework documentation is current**, in the same change: architecture, decisions, development, status, and the plugin reference for any public API.
+
+These carry the same weight as the testing rules: work that meets the tests but not these is unfinished.
+
+## D31. `workon`: one selection of path patterns that commands with no path act on
+
+There is one way to narrow what commands act on: `workon` with `--add`, `--drop` and `--clear`, decided by the user on 3 December 2026 together with the points below.
+
+- **Implicit:** a command given no path acts on the selection. An explicit path always wins. The prompt shows `[N selected]` and the toolbar the patterns, because a silent redirection is how one acts on the wrong thing.
+- **Spans environments:** a pattern may cover several clusters (`/*/shop/app/checkout`). This is the first step on the cross-environment gap from the 3 December research.
+- **`cd` stays inside it**: selected places, what is above them and what is below them.
+- **Patterns, not objects:** stored as typed and resolved at each use, because pods are renamed on every rollout. A pattern must match something when added; later it may match nothing, and `workon` says so.
+- **Each command declares what a selection means for it** (`many`, `per`) instead of one rule for all: describing each target, streaming all logs together, one `kubectl` per namespace, one login per environment, and refusing for shells and tunnels. Plugins declare the same, defaulting to `each`, so existing plugins work on a selection unchanged. This is the framework hook the definition of done (D30) asks for.
+- **Safety:** protected environments are confirmed once each, all before anything runs, and run last. A change stops at the first failure unless `--keep-going`; reads carry on. `-o` needs a single target until commands return structured data (item 3 of the ranked list).
+- **Navigation commands ignore the selection** (`ls`, `tree`, `cd`, `go`, `reload`), so moving around never acts on it; `ls` and `tree` mark it instead.
+- **One command in several containers** is `exec` on a selection of containers.
+
+## D32. The repository is public: MIT licence, and no client details anywhere in it
+
+Decided by the user on 3 December 2026, ahead of publishing the repository on GitHub.
+
+- **Licence:** MIT (`LICENSE`, declared in `pyproject.toml`).
+- **No real organisation's details:** names, cluster names, account IDs, namespaces, service names and hostnames from any user's systems never go into code, tests, docs or commit messages. Examples use neutral names: environments `dev` and `prod` on `demo-dev-cluster` and `demo-prod-cluster`, accounts `123456789012` and `210987654321`, namespace `shop`, app `checkout`. Recorded in the steering rules.
+- **The agent's dev-only rule (D20) keeps its real target out of the repository:** the cluster and account it may contact are in `.kiro/steering/local.md`, which is gitignored.

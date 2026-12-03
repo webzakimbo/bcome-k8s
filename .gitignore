@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.egg-info/
+.coverage
+.pytest_cache/
+build/
+dist/
+
+# private to each checkout: real environment names for the agent rule
+.kiro/steering/local.md

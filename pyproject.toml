@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bcome-eks"
+version = "0.2.0.dev0"
+description = "Navigable console and CLI for AWS EKS clusters"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "rich==15.0.0",
+    "prompt_toolkit==3.0.53",
+    "pyyaml==6.0.4",
+    "jsonpath-ng==1.17.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+]
+
+[project.urls]
+Repository = "https://github.com/webzakimbo/bcome-k8s"
+Documentation = "https://github.com/webzakimbo/bcome-k8s/tree/main/src/bcome/guide"
+
+[project.scripts]
+bcome = "bcome.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"bcome.guide" = ["*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers --cov=bcome --cov-report=term-missing:skip-covered --cov-fail-under=85"
+
+[tool.coverage.run]
+source = ["bcome"]
+branch = true

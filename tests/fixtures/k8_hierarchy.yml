@@ -1,0 +1,179 @@
+# bcome/k8_hierarchy.yml
+#
+# Define named hierarchy views for navigating Kubernetes resources.
+# Views let you traverse the resource tree in different ways
+# (e.g. pod->container, service->pod->container, ingress->service->pod).
+#
+# Retrieval types:
+#   json_path    — extract child resources via JSONPath from parent's raw data
+#   by_selector  — match resources whose labels satisfy parent's spec.selector
+#   by_reference — find a resource by name extracted from parent via JSONPath
+#
+# CRD kinds not in the bulk snapshot (e.g. Kong, Kuma) are fetched on-demand
+# the first time a view references them. Results are cached per render.
+
+# YAML anchors — reuse common subtrees across views
+containers_from_pods: &containers_from_pods
+  abstract: container
+  decorators:
+    - name: image
+      json_path: image
+  retrieval:
+    type: json_path
+    paths:
+      - spec.containers
+      - spec.initContainers
+    mergePaths:
+      - status.containerStatuses
+      - status.initContainerStatuses
+
+pods_by_selector: &pods_by_selector
+  resource: pod
+  retrieval:
+    type: by_selector
+
+default_view: api
+
+views:
+  - name: workloads
+    description: Deployments → pods → containers
+    tree:
+      - resource: deployment
+      - *pods_by_selector
+      - *containers_from_pods
+
+  - name: jobs
+    description: CronJobs and one-off Jobs with their pods and containers
+    tree:
+      - resource: cronjob
+      - resource: job
+        retrieval:
+          type: by_owner_reference
+      - resource: pod
+        retrieval:
+          type: by_owner_reference
+      - *containers_from_pods
+
+  - name: simple
+    description: Deployments → pods → containers
+    tree:
+      - resource: pods
+      #- resource: deployment
+      #- *pods_by_selector
+      - *containers_from_pods
+
+  # Services and the pods they select: where service-level plugin commands usually attach.
+  - name: api
+    description: Services (API commands) → pods
+    tree:
+      - resource: service
+      - *pods_by_selector
+
+  - name: services
+    description: Service, pods & their containers
+    tree:
+      - resource: service
+      - abstract: port
+        retrieval:
+          type: json_path
+          paths:
+            - spec.ports
+          cherryPick:
+            - key: selector
+              path: spec.selector
+        decorators:
+          - name: port
+            json_path: port
+          - name: target
+            json_path: targetPort
+      - *pods_by_selector
+      - *containers_from_pods
+
+  - name: paths
+    description: Ingress to container routing paths
+    tree:
+      - resource: ingress
+      - abstract: rule
+        decorators:
+          - name: hostname
+            json_path: host
+        retrieval:
+          type: json_path
+          paths:
+            - spec.rules
+      - abstract: path
+        decorators:
+          - name: identifier
+            json_path: path
+        retrieval:
+          type: json_path
+          paths:
+            - http.paths
+      - resource: service
+        retrieval:
+          type: by_reference
+          reference: backend.service.name
+      - *pods_by_selector
+      - *containers_from_pods
+
+  - name: certs
+    description: Cert Manager certificate chain
+    tree:
+      - resource: order
+      - resource: certificaterequest
+        retrieval:
+          type: by_reference
+          reference: metadata.ownerReferences[0].name
+      - resource: certificate
+        retrieval:
+          type: by_reference
+          reference: "metadata.annotations.'cert-manager.io/certificate-name'"
+      - resource: clusterissuer
+        retrieval:
+          type: by_reference
+          reference: spec.issuerRef.name
+
+  - name: kong
+    description: Kong Gateway — consumers, their plugins and credentials
+    tree:
+      - resource: KongConsumer
+      - resource: KongPlugin
+        retrieval:
+          type: by_annotation_names
+          annotation: konghq.com/plugins
+      - resource: Secret
+        retrieval:
+          type: by_reference
+          reference: $.spec.credentials[*]
+
+  - name: kuma
+    description: Kuma service mesh — services and their active policies
+    tree:
+      - resource: MeshService
+      - resource: policy
+        resources:
+          - MeshTrafficPermission
+          - MeshTimeout
+          - MeshRetry
+          - MeshCircuitBreaker
+          - MeshHealthCheck
+          - MeshRateLimit
+        retrieval:
+          type: by_reverse_reference
+          match_path: $.spec.targetRef.name
+          parent_path: $.metadata.name
+
+  - name: kumagw
+    description: Kuma gateway — routes per gateway
+    tree:
+      - resource: MeshGateway
+      - resource: MeshGatewayInstance
+        retrieval:
+          type: by_label
+          label: kuma.io/mesh-gateway
+          parent_path: $.metadata.name
+      - resource: MeshHTTPRoute
+        retrieval:
+          type: by_reverse_reference
+          match_path: $.spec.targetRef.name
+          parent_path: $.metadata.name

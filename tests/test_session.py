@@ -1,0 +1,883 @@
+from __future__ import annotations
+
+import io
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from bcome.commands.builtin import build_table
+from bcome.config import load_project
+from bcome.errors import KubectlError
+from bcome.session import Session
+from bcome.tree import build_tree
+from bcome.ui.theme import make_console
+from tests.fakes import FakeBackend, cluster_backend
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+class Harness:
+    def __init__(self, project_dir: Path, backend: FakeBackend, answers: list[str] | None = None,
+                 terminal: bool = False) -> None:
+        self.backend = backend
+        self.buf = io.StringIO()
+        self.answers = list(answers or [])
+        self.prompts: list[str] = []
+        root = build_tree(load_project(project_dir), backend_factory=lambda cluster: backend)
+        self.session = Session(root, make_console(file=self.buf, force_terminal=terminal, width=160),
+                               build_table(), ask=self.ask, now=lambda: NOW)
+
+    def ask(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        if not self.answers:
+            raise EOFError
+        return self.answers.pop(0)
+
+    def run(self, line: str) -> str:
+        self.buf.seek(0)
+        self.buf.truncate()
+        self.session.run_line(line)
+        return self.buf.getvalue()
+
+    @property
+    def cwd(self) -> str:
+        return self.session.cwd.path
+
+
+@pytest.fixture
+def h(project_dir: Path) -> Harness:
+    return Harness(project_dir, cluster_backend())
+
+
+class TestRunLine:
+    def test_blank_line_does_nothing(self, h: Harness) -> None:
+        assert h.run("   ") == ""
+
+    def test_unknown_command_suggests(self, h: Harness) -> None:
+        out = h.run("lss")
+        assert "Unknown command 'lss'" in out
+        assert "Did you mean: ls" in out
+
+    def test_unbalanced_quotes(self, h: Harness) -> None:
+        assert "No closing quotation" in h.run('ls "prod')
+
+    def test_usage_errors_show_usage(self, h: Harness) -> None:
+        out = h.run("ls --nope")
+        assert "unrecognized arguments: --nope" in out
+        assert "usage: ls" in out
+
+    def test_bcome_errors_are_rendered_not_raised(self, h: Harness) -> None:
+        def boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise KubectlError("cluster on fire", hint="call someone")
+        h.backend.get_json = boom  # type: ignore[method-assign]
+        out = h.run("ls prod")
+        assert "✗ cluster on fire" in out and "→ call someone" in out
+        assert h.session.last_exit == 1
+
+    def test_unexpected_errors_are_contained(self, h: Harness) -> None:
+        def boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("bug")
+        h.backend.get_json = boom  # type: ignore[method-assign]
+        out = h.run("ls prod")
+        assert "Internal error: RuntimeError: bug" in out
+        assert "Traceback" not in out
+
+    def test_keyboard_interrupt_is_contained(self, h: Harness) -> None:
+        def interrupt(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise KeyboardInterrupt
+        h.backend.get_json = interrupt  # type: ignore[method-assign]
+        assert "Interrupted" in h.run("ls prod")
+
+    def test_exit_and_quit(self, h: Harness) -> None:
+        assert h.session.run_line("exit") is False
+        assert h.session.run_line("quit") is False
+        assert h.session.run_line("ls") is True
+
+    def test_typing_a_path_navigates(self, h: Harness) -> None:
+        h.run("prod/shop")
+        assert h.cwd == "/prod/shop"
+        h.run("deploy")
+        assert h.cwd == "/prod/shop/deploy"
+
+
+class TestNavigation:
+    def test_cd_relative_absolute_and_back(self, h: Harness) -> None:
+        h.run("cd prod/shop")
+        assert h.cwd == "/prod/shop"
+        h.run("cd deploy/checkout")
+        assert h.cwd == "/prod/shop/deploy/checkout"
+        h.run("cd ..")
+        assert h.cwd == "/prod/shop/deploy"
+        h.run("cd -")
+        assert h.cwd == "/prod/shop/deploy/checkout"
+        h.run("cd")
+        assert h.cwd == "/"
+
+    def test_cd_not_found_keeps_location(self, h: Harness) -> None:
+        h.run("cd prod")
+        out = h.run("cd nowhere")
+        assert "No 'nowhere' in /prod" in out
+        assert "Available: default, kong, shop" in out
+        assert h.cwd == "/prod"
+
+    def test_cd_into_a_container_or_other_leaf(self, h: Harness) -> None:
+        h.run("cd /prod/shop/po/checkout-abc/app")
+        assert h.cwd == "/prod/shop/po/checkout-abc/app"
+        assert "repo/app:1.0" in h.run("ls")
+        h.run("logs")
+        assert h.backend.interactive_calls[-1] == (["logs", "pod/checkout-abc", "--tail", "100", "-c", "app"], "shop")
+        h.run("shell")
+        assert h.backend.interactive_calls[-1][0][:5] == ["exec", "-it", "checkout-abc", "-c", "app"]
+        h.run("cd ..")
+        assert h.cwd == "/prod/shop/po/checkout-abc"
+        h.run("cd /prod/shop/secret/db-creds")
+        assert h.cwd == "/prod/shop/secret/db-creds"
+
+    def test_nothing_is_below_a_leaf(self, h: Harness) -> None:
+        h.run("cd /prod/shop/po/checkout-abc/app")
+        out = h.run("cd deeper")
+        assert "No 'deeper' in /prod/shop/po/checkout-abc/app" in out
+        assert "has nothing below it" in out
+
+    def test_container_table_shows_short_images(self, project_dir: Path) -> None:
+        from tests import factories as f
+        long = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/mirror/vendor/agent-init:v1.28.0"
+        raw = f.pod("p", labels={"app": "x"})
+        raw["spec"]["containers"][0]["image"] = long
+        h2 = Harness(project_dir, FakeBackend({"shop": [raw]}))
+        table = h2.run("ls /prod/shop/po/p")
+        assert "agent-init:v1.28.0" in table and "mirror/vendor" not in table
+        assert long in h2.run("ls /prod/shop/po/p/app")
+
+
+class TestLs:
+    def test_root_lists_environments(self, h: Harness) -> None:
+        out = h.run("ls")
+        assert "ENV" in out and "demo-prod-cluster" in out and "210987654321" in out
+        assert "protected" in out
+
+    def test_cluster_lists_namespaces(self, h: Harness) -> None:
+        out = h.run("ls prod")
+        assert "▐▆   cluster   /prod" in out
+        for name in ("default", "kong", "shop"):
+            assert name in out
+
+    def test_namespace_lists_kinds_with_health(self, h: Harness) -> None:
+        out = h.run("ls prod/shop")
+        assert "KIND" in out and "deploy" in out
+        pods_line = next(line for line in out.splitlines() if line.strip().startswith("po "))
+        assert "2 ok" in pods_line or "1 ok" in pods_line
+        assert "1 bad" in pods_line
+
+    def test_kinds_without_health_show_no_summary(self, h: Harness) -> None:
+        out = h.run("ls prod/shop")
+        svc_line = next(line for line in out.splitlines() if line.strip().startswith("svc "))
+        assert "idle" not in svc_line
+
+    def test_kind_lists_resources(self, h: Harness) -> None:
+        out = h.run("ls prod/shop/po")
+        assert "checkout-def" in out and "CrashLoopBackOff" in out
+        assert "2h" in out
+
+    def test_resource_shows_summary_and_related(self, h: Harness) -> None:
+        out = h.run("ls prod/shop/deploy/checkout")
+        assert "checkout:1.4.2" in out
+        assert "checkout-abc" in out and "checkout-def" in out
+
+    def test_pod_lists_containers(self, h: Harness) -> None:
+        out = h.run("ls prod/shop/po/checkout-abc")
+        assert "app" in out and "app:1.0" in out
+        assert "repo/app:1.0" in h.run("ls prod/shop/po/checkout-abc/app")
+
+    def test_container_details(self, h: Harness) -> None:
+        out = h.run("ls prod/shop/po/checkout-abc/app")
+        assert "image" in out and "repo/app:1.0" in out
+
+    def test_json_output(self, h: Harness) -> None:
+        data = json.loads(h.run("ls prod/shop/deploy -o json"))
+        assert [i["metadata"]["name"] for i in data] == ["checkout"]
+
+    def test_yaml_output_for_namespace(self, h: Harness) -> None:
+        data = yaml.safe_load(h.run("ls prod/shop -o yaml"))
+        assert data["deploy"] == ["checkout"]
+
+    def test_json_output_for_root_and_cluster(self, h: Harness) -> None:
+        assert json.loads(h.run("ls -o json"))[1]["name"] == "prod"
+        assert json.loads(h.run("ls prod -o json")) == ["default", "kong", "shop"]
+
+    def test_json_output_for_resource_and_container(self, h: Harness) -> None:
+        assert json.loads(h.run("ls prod/shop/svc/checkout -o json"))["kind"] == "Service"
+        assert json.loads(h.run("ls prod/shop/po/checkout-abc/app -o json"))["name"] == "app"
+
+    def test_empty_kind(self, h: Harness) -> None:
+        assert "nothing here" in h.run("ls prod/shop/sts")
+
+
+class TestTreeAndViews:
+    def test_tree_of_namespace(self, h: Harness) -> None:
+        out = h.run("tree prod/shop")
+        assert "├───╸" in out and "deploy" in out and "checkout-abc" in out
+
+    def test_tree_depth(self, h: Harness) -> None:
+        out = h.run("tree prod/shop --depth 1")
+        assert "checkout-abc" not in out
+
+    def test_tree_of_root_does_not_touch_clusters(self, h: Harness) -> None:
+        out = h.run("tree")
+        assert "prod" in out
+        assert h.backend.calls == []
+
+    def test_view_lists_views(self, h: Harness, project_dir: Path) -> None:
+        h2 = self._with_views(project_dir)
+        out = h2.run("view")
+        assert "workloads" in out and "Deployments" in out
+        assert "default" in out
+
+    def test_view_renders_from_namespace(self, project_dir: Path) -> None:
+        h2 = self._with_views(project_dir)
+        out = h2.run("view workloads prod/shop")
+        assert "checkout-def" in out and "CrashLoopBackOff" in out
+        assert "image: repo/app:1.0" in out
+
+    def test_view_needs_a_namespace(self, project_dir: Path) -> None:
+        h2 = self._with_views(project_dir)
+        assert "inside a namespace" in h2.run("view workloads")
+
+    def test_view_without_config(self, h: Harness) -> None:
+        assert "No bcome/k8_hierarchy.yml" in h.run("view")
+
+    def test_unknown_view(self, project_dir: Path) -> None:
+        h2 = self._with_views(project_dir)
+        assert "Unknown view 'nope'" in h2.run("view nope prod/shop")
+
+    @staticmethod
+    def _with_views(project_dir: Path) -> Harness:
+        fixture = Path(__file__).parent / "fixtures" / "k8_hierarchy.yml"
+        (project_dir / "bcome" / "k8_hierarchy.yml").write_text(fixture.read_text())
+        return Harness(project_dir, cluster_backend())
+
+
+class TestInspect:
+    def test_describe_runs_kubectl_describe(self, h: Harness) -> None:
+        h.backend.text_result = "Name: checkout"
+        assert "Name: checkout" in h.run("describe prod/shop/deploy/checkout")
+        assert h.backend.text_calls[-1] == (["describe", "deployments", "checkout"], "shop")
+
+    def test_describe_container_describes_pod(self, h: Harness) -> None:
+        h.run("describe prod/shop/po/checkout-abc/app")
+        assert h.backend.text_calls[-1] == (["describe", "pods", "checkout-abc"], "shop")
+
+    def test_describe_does_not_apply_to_namespace(self, h: Harness) -> None:
+        assert "'describe' doesn't apply to /prod/shop" in h.run("describe prod/shop")
+
+    def test_yaml_strips_managed_fields(self, h: Harness) -> None:
+        h.run("cd prod/shop/svc/checkout")
+        h.session.cwd.resource.raw["metadata"]["managedFields"] = [{"x": 1}]  # type: ignore[attr-defined]
+        out = h.run("yaml")
+        assert "kind: Service" in out and "managedFields" not in out
+
+    def test_env(self, h: Harness) -> None:
+        out = h.run("env prod/shop/po/checkout-abc/app")
+        assert "A" in out and "1" in out
+
+    def test_env_on_pod_uses_first_container(self, h: Harness) -> None:
+        assert "A" in h.run("env prod/shop/po/checkout-abc")
+
+    def test_events_for_namespace_and_resource(self, h: Harness) -> None:
+        events = {"items": [
+            {"type": "Warning", "reason": "BackOff", "message": "Back-off restarting",
+             "involvedObject": {"kind": "Pod", "name": "checkout-def"}, "lastTimestamp": "2026-12-01T11:58:00Z"},
+            {"type": "Normal", "reason": "Pulled", "message": "pulled image",
+             "involvedObject": {"kind": "Pod", "name": "checkout-abc"}, "lastTimestamp": "2026-12-01T11:00:00Z"},
+        ]}
+        original = h.backend.get_json
+
+        def get_json(args: list[str], namespace: str | None = None) -> dict[str, Any]:
+            if args[:2] == ["get", "events"]:
+                h.backend.calls.append((list(args), namespace))
+                return events
+            return original(args, namespace)
+        h.backend.get_json = get_json  # type: ignore[method-assign]
+        out = h.run("events prod/shop")
+        assert out.index("Pulled") < out.index("BackOff")
+        assert "pod/checkout-def" in out
+        out = h.run("events prod/shop --warnings")
+        assert "Pulled" not in out
+        h.run("events prod/shop/po/checkout-def")
+        assert "--field-selector" in h.backend.calls[-1][0]
+        assert "involvedObject.name=checkout-def,involvedObject.kind=Pod" in h.backend.calls[-1][0]
+        h.run("events prod")
+        assert "-A" in h.backend.calls[-1][0]
+
+    def test_no_events(self, h: Harness) -> None:
+        original = h.backend.get_json
+        h.backend.get_json = lambda args, namespace=None: {"items": []} if args[1] == "events" else original(args, namespace)  # type: ignore[method-assign]
+        assert "No events" in h.run("events prod/shop")
+
+
+class TestInteractive:
+    def test_logs_targets(self, h: Harness) -> None:
+        h.run("logs prod/shop/po/checkout-abc -f --tail 10")
+        assert h.backend.interactive_calls[-1] == (
+            ["logs", "pod/checkout-abc", "--tail", "10", "-c", "app", "-f"], "shop")
+        h.run("logs prod/shop/po/checkout-abc/app")
+        assert h.backend.interactive_calls[-1] == (["logs", "pod/checkout-abc", "--tail", "100", "-c", "app"], "shop")
+        h.run("logs prod/shop/deploy/checkout --previous")
+        assert h.backend.interactive_calls[-1] == (
+            ["logs", "deployment/checkout", "--tail", "100", "-c", "app", "--previous"], "shop")
+
+    def test_logs_follow_by_default_at_a_terminal(self, project_dir: Path) -> None:
+        h2 = Harness(project_dir, cluster_backend(), terminal=True)
+        h2.run("logs prod/shop/po/checkout-abc")
+        assert h2.backend.interactive_calls[-1][0][-1] == "-f"
+        h2.run("logs prod/shop/po/checkout-abc --no-follow")
+        assert "-f" not in h2.backend.interactive_calls[-1][0]
+
+    def test_logs_do_not_follow_when_piped(self, h: Harness) -> None:
+        h.run("logs prod/shop/po/checkout-abc")
+        assert "-f" not in h.backend.interactive_calls[-1][0]
+
+    def test_logs_all_containers(self, h: Harness) -> None:
+        h.run("logs prod/shop/po/checkout-abc -a -f")
+        assert h.backend.interactive_calls[-1][0] == [
+            "logs", "pod/checkout-abc", "--tail", "100", "--all-containers", "--prefix",
+            "--max-log-requests", "20", "-f"]
+        h.run("logs prod/shop/po/checkout-abc -a")
+        assert "--max-log-requests" not in h.backend.interactive_calls[-1][0]
+
+    def test_logs_pick_the_app_container_over_sidecars(self, project_dir: Path) -> None:
+        from tests import factories as f
+        raw = f.pod("p", containers=("app",))
+        raw["spec"]["initContainers"] = [{"name": "kuma-sidecar", "image": "kuma-dp", "restartPolicy": "Always"}]
+        h2 = Harness(project_dir, FakeBackend({"shop": [raw]}))
+        h2.run("logs prod/shop/po/p")
+        assert h2.backend.interactive_calls[-1][0][-2:] == ["-c", "app"]
+
+    def test_logs_default_container_annotation(self, project_dir: Path) -> None:
+        from tests import factories as f
+        raw = f.pod("p", containers=("web", "worker"),
+                    annotations={"kubectl.kubernetes.io/default-container": "worker"})
+        h2 = Harness(project_dir, FakeBackend({"shop": [raw]}))
+        h2.run("logs prod/shop/po/p")
+        assert h2.backend.interactive_calls[-1][0][-2:] == ["-c", "worker"]
+
+    def test_logs_several_app_containers_show_all(self, project_dir: Path) -> None:
+        from tests import factories as f
+        h2 = Harness(project_dir, FakeBackend({"shop": [f.pod("p", containers=("web", "worker"))]}))
+        h2.run("logs prod/shop/po/p")
+        assert "--all-containers" in h2.backend.interactive_calls[-1][0]
+
+    def test_logs_container_option_wins(self, h: Harness) -> None:
+        h.run("logs prod/shop/po/checkout-abc -c other")
+        assert h.backend.interactive_calls[-1][0][-2:] == ["-c", "other"]
+
+    def test_logs_not_for_services(self, h: Harness) -> None:
+        assert "doesn't apply" in h.run("logs prod/shop/svc/checkout")
+
+    def test_shell_into_container(self, h: Harness) -> None:
+        h.run("shell prod/shop/po/checkout-abc/app")
+        assert h.backend.interactive_calls[-1] == (
+            ["exec", "-it", "checkout-abc", "-c", "app", "--", "/bin/sh"], "shop")
+
+    def test_shell_into_deployment_picks_a_ready_pod(self, h: Harness) -> None:
+        h.run("shell prod/shop/deploy/checkout --command bash")
+        assert h.backend.interactive_calls[-1] == (
+            ["exec", "-it", "checkout-abc", "-c", "app", "--", "bash"], "shop")
+
+    def test_shell_deployment_without_pods(self, project_dir: Path) -> None:
+        from tests import factories as f
+        h2 = Harness(project_dir, FakeBackend({"shop": [f.deployment("lonely")]}))
+        assert "No running pod" in h2.run("shell prod/shop/deploy/lonely")
+
+    def test_exec(self, h: Harness) -> None:
+        h.run("cd prod/shop/po/checkout-abc")
+        h.run("exec -- ls -la /tmp")
+        assert h.backend.interactive_calls[-1] == (
+            ["exec", "-i", "checkout-abc", "-c", "app", "--", "ls", "-la", "/tmp"], "shop")
+
+    def test_tunnel(self, h: Harness) -> None:
+        out = h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        assert h.backend.interactive_calls[-1] == (["port-forward", "service/checkout", "9000:8080"], "shop")
+        assert "localhost:9000" in out
+
+    def test_tunnel_defaults_to_first_service_port(self, h: Harness) -> None:
+        h.run("cd prod/shop/svc/checkout")
+        h.run("tunnel")
+        assert h.backend.interactive_calls[-1][0][-1] == "8080:8080"
+
+    def test_tunnel_bad_ports(self, h: Harness) -> None:
+        assert "PORTS must look like" in h.run("tunnel prod/shop/svc/checkout abc")
+
+    def test_kubectl_passthrough_uses_current_namespace(self, h: Harness) -> None:
+        h.run("cd prod/shop")
+        h.run("k get pods -o wide")
+        assert h.backend.interactive_calls[-1] == (["get", "pods", "-o", "wide"], "shop")
+
+    def test_kubectl_passthrough_needs_a_cluster(self, h: Harness) -> None:
+        assert "doesn't apply" in h.run("k get pods")
+
+    def test_non_zero_exit_is_reported(self, h: Harness) -> None:
+        h.backend.exit_code = 2
+        h.run("cd prod/shop")
+        assert "exited with status 2" in h.run("k get nope")
+        assert h.session.last_exit == 2
+
+    def test_login(self, h: Harness) -> None:
+        h.run("cd prod/shop")
+        h.run("login")
+        assert h.backend.logins == 1
+
+
+class TestChanges:
+    def test_restart_on_unprotected_env_runs_without_asking(self, h: Harness) -> None:
+        h.run("restart dev/shop/deploy/checkout")
+        assert h.backend.interactive_calls[-1] == (["rollout", "restart", "deployment/checkout"], "shop")
+        assert h.prompts == []
+
+    def test_protected_env_requires_typing_the_env_name(self, project_dir: Path) -> None:
+        h2 = Harness(project_dir, cluster_backend(), answers=["prod"])
+        h2.run("scale prod/shop/deploy/checkout 3")
+        assert "PROTECTED" in h2.prompts[0]
+        assert h2.backend.interactive_calls[-1] == (["scale", "deployment/checkout", "--replicas", "3"], "shop")
+
+    def test_protected_env_wrong_answer_aborts(self, project_dir: Path) -> None:
+        h2 = Harness(project_dir, cluster_backend(), answers=["yes"])
+        out = h2.run("restart prod/shop/deploy/checkout")
+        assert "Not confirmed" in out
+        assert h2.backend.interactive_calls == []
+
+    def test_protected_env_with_no_answer_aborts(self, h: Harness) -> None:
+        assert "Not confirmed" in h.run("restart prod/shop/deploy/checkout")
+        assert h.backend.interactive_calls == []
+
+    def test_trigger_cronjob(self, h: Harness) -> None:
+        h.run("trigger dev/shop/cj/nightly")
+        args, namespace = h.backend.interactive_calls[-1]
+        assert args[:4] == ["create", "job", "--from", "cronjob/nightly"]
+        assert args[4] == "nightly-manual-20261201120000"
+
+    def test_scale_negative(self, h: Harness) -> None:
+        assert "must be 0 or more" in h.run("scale dev/shop/deploy/checkout -1")
+
+
+class TestSessionCommands:
+    def test_reload_keeps_location(self, h: Harness) -> None:
+        h.run("cd prod/shop/deploy/checkout")
+        calls = len(h.backend.calls)
+        h.run("reload")
+        assert h.cwd == "/prod/shop/deploy/checkout"
+        assert len(h.backend.calls) > calls
+
+    def test_reload_falls_back_when_resource_disappears(self, h: Harness) -> None:
+        h.run("cd prod/shop/deploy/checkout")
+        h.backend.namespaces["shop"] = []
+        out = h.run("reload")
+        assert h.cwd == "/prod/shop/deploy"
+        assert "no longer exists" in out
+
+    def test_help_lists_commands_for_location(self, h: Harness) -> None:
+        out = h.run("help")
+        assert "NAVIGATE" in out and "ls" in out
+        assert "restart" not in out
+        h.run("cd prod/shop/deploy/checkout")
+        assert "restart" in h.run("help")
+
+    def test_help_for_command(self, h: Harness) -> None:
+        out = h.run("help scale")
+        assert "usage: scale [PATH] REPLICAS" in out
+        assert "confirmation" in out
+
+    def test_help_unknown(self, h: Harness) -> None:
+        assert "Unknown command 'nope'" in h.run("help nope")
+
+
+class TestApps:
+    def test_namespace_listing_includes_apps(self, h: Harness) -> None:
+        out = h.run("ls prod/shop")
+        app_line = next(line for line in out.splitlines() if line.strip().startswith("app "))
+        assert "1" in app_line
+
+    def test_apps_listing(self, h: Harness) -> None:
+        out = h.run("ls prod/shop/app")
+        line = next(line for line in out.splitlines() if "checkout" in line)
+        assert "1 deploy" in line and "2 po" in line and "1 svc" in line
+        assert "1 bad" in line
+
+    def test_app_listing_shows_every_member(self, h: Harness) -> None:
+        out = h.run("ls prod/shop/app/checkout")
+        for name in ("checkout-abc", "public", "CrashLoopBackOff"):
+            assert name in out
+        assert "KIND" in out
+
+    def test_app_machine_output(self, h: Harness) -> None:
+        apps = json.loads(h.run("ls prod/shop/app -o json"))
+        assert {"kind": "Ingress", "name": "public"} in apps["checkout"]
+        members = json.loads(h.run("ls prod/shop/app/checkout -o json"))
+        assert len(members) == 6
+
+    def test_tree_of_apps(self, h: Harness) -> None:
+        out = h.run("tree prod/shop/app --depth 3")
+        assert "checkout" in out and "deploy" in out and "checkout-abc" in out
+
+    def test_cd_and_prompt_path(self, h: Harness) -> None:
+        h.run("cd prod/shop/app/checkout/svc/checkout")
+        assert h.cwd == "/prod/shop/app/checkout/svc/checkout"
+        h.run("tunnel 9000:8080")
+        assert h.backend.interactive_calls[-1] == (["port-forward", "service/checkout", "9000:8080"], "shop")
+
+
+class TestHealthSummary:
+    def test_kinds_without_health_are_not_counted(self, h: Harness) -> None:
+        line = next(line for line in h.run("ls prod/shop/app").splitlines() if "checkout" in line)
+        assert "idle" not in line  # the service, ingress and autoscaler have no health
+        assert "2 ok" in line and "1 bad" in line
+
+
+class TestErrorStream:
+    """Errors and warnings are diagnostics: they go to the error console, so piped output stays clean."""
+
+    @pytest.fixture
+    def split(self, project_dir: Path) -> tuple[Session, io.StringIO, io.StringIO, FakeBackend]:
+        backend = cluster_backend()
+        out, err = io.StringIO(), io.StringIO()
+        root = build_tree(load_project(project_dir), backend_factory=lambda cluster: backend)
+        session = Session(root, make_console(file=out, force_terminal=False, width=160), build_table(),
+                          ask=lambda prompt: "", now=lambda: NOW,
+                          err=make_console(file=err, force_terminal=False, width=160))
+        return session, out, err, backend
+
+    def test_errors_go_to_the_error_console(self, split: tuple[Session, io.StringIO, io.StringIO, FakeBackend]) -> None:
+        session, out, err, _ = split
+        session.run_line("ls nowhere")
+        session.run_line('ls "x')
+        session.run_line("nope")
+        assert out.getvalue() == ""
+        for text in ("No 'nowhere' in /", "No closing quotation", "Unknown command 'nope'"):
+            assert text in err.getvalue()
+
+    def test_output_stays_on_the_output_console(self, split: tuple[Session, io.StringIO, io.StringIO, FakeBackend]) -> None:
+        session, out, err, _ = split
+        session.run_line("ls prod/shop/deploy -o json")
+        assert json.loads(out.getvalue())[0]["metadata"]["name"] == "checkout"
+        assert err.getvalue() == ""
+
+    def test_warnings_go_to_the_error_console(self, split: tuple[Session, io.StringIO, io.StringIO, FakeBackend]) -> None:
+        session, out, err, backend = split
+        backend.exit_code = 2
+        session.run_line("cd dev/shop")
+        session.run_line("k get nope")
+        session.run_line("cd deploy/checkout")
+        backend.namespaces["shop"] = []
+        session.run_line("reload")
+        assert "kubectl exited with status 2" in err.getvalue()
+        assert "no longer exists" in err.getvalue()
+        assert "Reloaded." in out.getvalue() and "no longer exists" not in out.getvalue()
+
+    def test_one_console_serves_both_when_no_error_console_is_given(self, h: Harness) -> None:
+        assert "No 'nowhere' in /" in h.run("ls nowhere")
+
+
+class TestHelpFlag:
+    """Every command answers --help and -h, as command-line tools are expected to."""
+
+    def test_help_flag_explains_the_command_instead_of_running_it(self, h: Harness) -> None:
+        out = h.run("ls --help")
+        assert "usage: ls [PATH] [-o {json,yaml}]" in out
+        assert "ENV" not in out
+        assert h.run("ls -h") == out
+
+    def test_it_works_where_the_command_does_not_apply(self, h: Harness) -> None:
+        h.run("cd prod/shop")
+        out = h.run("logs -h")
+        assert "usage: logs" in out and "doesn't apply" not in out and "unrecognized" not in out
+        assert h.session.last_exit == 0
+
+    def test_it_never_asks_for_confirmation_or_changes_anything(self, h: Harness) -> None:
+        out = h.run("scale prod/shop/deploy/checkout 3 --help")
+        assert "usage: scale [PATH] REPLICAS" in out and "Set the replica count" in out
+        assert h.prompts == [] and h.backend.interactive_calls == []
+
+    def test_a_flag_meant_for_a_passed_on_command_is_left_alone(self, h: Harness) -> None:
+        h.run("cd dev/shop/po/checkout-abc")
+        h.run("exec -- ls --help")
+        h.run("exec ls -h")
+        assert [c[0][-2:] for c in h.backend.interactive_calls] == [["ls", "--help"], ["ls", "-h"]]
+        assert "usage: exec" in h.run("exec --help")
+        h.run("k --help")
+        assert h.backend.interactive_calls[-1] == (["--help"], "shop")
+
+    def test_a_command_with_its_own_h_option_keeps_it(self, h: Harness) -> None:
+        from bcome.commands.table import Command, Param
+        seen: list[dict[str, Any]] = []
+        h.session.table.register(Command("hosts", "List hosts", "Plugins", lambda s, n, a: seen.append(a), scoped=True,
+                                         params=(Param("human", flag=True, short="-h"),)))
+        h.run("hosts -h")
+        assert seen == [{"human": True}]
+        assert "usage: hosts" in h.run("hosts --help")
+
+    def test_help_points_at_the_flag(self, h: Harness) -> None:
+        assert "--help" in h.run("help")
+
+
+class TestDecode:
+    """`decode` shows a Secret's values as they are used, not base64."""
+
+    def test_every_value_decoded(self, h: Harness) -> None:
+        out = h.run("decode prod/shop/secret/db-creds")
+        assert "password" in out and "secret" in out and "c2VjcmV0" not in out
+
+    def test_one_key_prints_just_the_value(self, h: Harness) -> None:
+        assert h.run("decode prod/shop/secret/db-creds -k password") == "secret\n"
+
+    def test_unknown_key_lists_the_keys(self, h: Harness) -> None:
+        out = h.run("decode prod/shop/secret/db-creds -k nope")
+        assert "No key 'nope' in secret db-creds" in out and "Keys: password" in out
+
+    def test_machine_readable(self, h: Harness) -> None:
+        assert json.loads(h.run("decode prod/shop/secret/db-creds -o json")) == {"password": "secret"}
+        assert yaml.safe_load(h.run("decode prod/shop/secret/db-creds -o yaml")) == {"password": "secret"}
+
+    def test_binary_values_are_described_not_printed(self, project_dir: Path) -> None:
+        from tests import factories as f
+        raw = f.item("Secret", "tls", type="Opaque", data={"cert": "//4=", "note": "aGk="})
+        h2 = Harness(project_dir, FakeBackend({"shop": [raw]}))
+        out = h2.run("decode dev/shop/secret/tls")
+        assert "<binary, 2 bytes>" in out and "hi" in out
+        assert "is binary" in h2.run("decode dev/shop/secret/tls -k cert")
+
+    def test_a_secret_without_data(self, project_dir: Path) -> None:
+        from tests import factories as f
+        h2 = Harness(project_dir, FakeBackend({"shop": [f.item("Secret", "empty", type="Opaque")]}))
+        assert "no data" in h2.run("decode dev/shop/secret/empty")
+
+    def test_only_for_secrets(self, h: Harness) -> None:
+        assert "'decode' doesn't apply" in h.run("decode prod/shop/deploy/checkout")
+
+    def test_read_is_the_old_name_for_it(self, h: Harness) -> None:
+        h.run("cd prod/shop/secret/db-creds")
+        assert h.run("read") == h.run("decode")
+
+
+class TestFreshAfterChanges:
+    """After bcome changes something, what it cached about that namespace is dropped, lazily."""
+
+    @staticmethod
+    def no_replicas_ready(h: Harness) -> None:
+        """The cluster now reports the deployment differently (a new object, as a fresh fetch would give)."""
+        import copy
+        items = h.backend.namespaces["shop"]
+        index = next(i for i, item in enumerate(items) if item["kind"] == "Deployment")
+        items[index] = copy.deepcopy(items[index])
+        items[index]["status"]["readyReplicas"] = 0
+
+    def test_the_next_listing_after_a_write_is_fresh(self, h: Harness) -> None:
+        h.run("cd dev/shop/deploy/checkout")
+        assert "2/2" in h.run("ls")
+        fetched = len(h.backend.calls)
+        self.no_replicas_ready(h)
+        h.run("restart")
+        assert len(h.backend.calls) == fetched  # nothing is fetched until it is needed
+        assert "0/2" in h.run("ls")
+        assert h.cwd == "/dev/shop/deploy/checkout"
+
+    def test_reads_and_failed_writes_keep_the_cache(self, h: Harness) -> None:
+        h.run("cd dev/shop/deploy/checkout")
+        h.run("ls")
+        fetched = len(h.backend.calls)
+        h.run("k get pods")
+        h.backend.exit_code = 1
+        h.run("restart")
+        h.run("k delete pod checkout-abc")
+        h.backend.exit_code = 0
+        h.run("ls")
+        assert len(h.backend.calls) == fetched
+
+    def test_kubectl_changes_count(self, h: Harness) -> None:
+        h.run("cd dev/shop/po/checkout-abc")
+        h.backend.namespaces["shop"] = [i for i in h.backend.namespaces["shop"] if i["metadata"]["name"] != "checkout-abc"]
+        h.run("k delete pod checkout-abc")
+        out = h.run("ls")
+        assert "/dev/shop/po/checkout-abc no longer exists; moved to /dev/shop/po" in out
+        assert "checkout-def" in out and out.count("checkout-abc") == 1  # only in the notice
+
+    def test_changes_at_a_cluster_refresh_its_namespaces(self, h: Harness) -> None:
+        h.run("cd dev")
+        h.run("ls")
+        h.backend.namespaces["fresh"] = []
+        h.run("k create namespace fresh")
+        assert "fresh" in h.run("ls")
+
+    def test_cd_back_survives_a_refresh(self, h: Harness) -> None:
+        h.run("cd dev/kong")
+        h.run("cd /dev/shop/deploy/checkout")
+        h.run("restart")
+        h.run("cd -")
+        assert h.cwd == "/dev/kong"
+
+    def test_an_unreachable_cluster_after_a_write_does_not_block_commands(self, h: Harness) -> None:
+        from bcome.errors import AuthError
+        h.run("cd dev/shop/deploy/checkout")
+        h.run("restart")
+        real = h.backend.get_json
+
+        def expired(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise AuthError("token expired", hint="Run 'login'.")
+        h.backend.get_json = expired  # type: ignore[method-assign]
+        assert "NAVIGATE" in h.run("help")
+        h.run("login")
+        assert h.backend.logins == 1
+        h.backend.get_json = real  # type: ignore[method-assign]
+        assert "checkout" in h.run("ls")
+
+    def test_reload_itself_still_reports_an_unreachable_cluster(self, h: Harness) -> None:
+        from bcome.errors import NetworkError
+        h.run("cd dev/shop/deploy/checkout")
+
+        def down(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            raise NetworkError("dial tcp: i/o timeout", hint="Check your VPN or network.")
+        h.backend.get_json = down  # type: ignore[method-assign]
+        out = h.run("reload")
+        assert "i/o timeout" in out and "Reloaded" not in out
+
+    def test_a_previous_place_that_cannot_be_checked_is_forgotten(self, h: Harness) -> None:
+        from bcome.errors import NetworkError
+        h.run("cd prod/shop/deploy/checkout")
+        h.run("cd /dev/shop/deploy/checkout")
+        h.run("restart")
+        real = h.backend.get_json
+        loads = 0
+
+        def flaky(args: list[str], namespace: str | None = None) -> dict[str, Any]:
+            nonlocal loads
+            loads += 1
+            if loads == 2:  # the first load re-reads where we are; the second would re-read where we were
+                raise NetworkError("dial tcp: i/o timeout")
+            return real(args, namespace)
+        h.session.previous.namespace_node.reload()  # type: ignore[union-attr]
+        h.backend.get_json = flaky  # type: ignore[method-assign]
+        h.run("ls")
+        h.run("cd -")
+        assert h.cwd == "/dev/shop/deploy/checkout"
+
+    def test_plugin_commands_that_write_count(self, h: Harness) -> None:
+        from bcome.commands.table import Command
+        h.session.table.register(Command("wipe", "", "Plugins", lambda s, n, a: None, scoped=True, writes=True))
+        h.run("cd dev/shop/deploy")
+        h.run("ls")
+        fetched = len(h.backend.calls)
+        h.run("wipe")
+        h.run("ls")
+        assert len(h.backend.calls) > fetched
+
+
+class TestLogsOfManyPods:
+    """On a namespace, an app or the pod list, `logs` streams every pod at once, each line marked with its pod."""
+
+    def test_a_namespace_streams_each_pod_that_is_not_finished(self, h: Harness) -> None:
+        h.backend.stream_lines = {"pod/checkout-abc": ["hello"], "pod/checkout-def": ["boom", "again"]}
+        out = h.run("logs dev/shop")
+        ((arg_lists, namespace),) = h.backend.stream_calls
+        assert namespace == "shop"
+        assert arg_lists == [["logs", "pod/checkout-abc", "--tail", "10", "-c", "app"],
+                             ["logs", "pod/checkout-def", "--tail", "10", "-c", "app"]]  # not the completed job pod
+        assert "checkout-abc │ hello" in out
+        assert "checkout-def │ boom" in out and "checkout-def │ again" in out
+        assert h.backend.interactive_calls == []
+
+    def test_an_app_and_the_pod_list_work_the_same(self, h: Harness) -> None:
+        h.run("logs dev/shop/app/checkout")
+        h.run("cd dev/shop/po")
+        h.run("logs")
+        h.run("logs /dev/shop/app/checkout/po")
+        targets = [[args[1] for args in call[0]] for call in h.backend.stream_calls]
+        assert targets == [["pod/checkout-abc", "pod/checkout-def"]] * 3
+
+    def test_follows_at_a_terminal_like_logs_of_one_pod(self, project_dir: Path) -> None:
+        h2 = Harness(project_dir, cluster_backend(), terminal=True)
+        h2.run("logs dev/shop")
+        assert all(args[-1] == "-f" for args in h2.backend.stream_calls[-1][0])
+        h2.run("logs dev/shop --no-follow")
+        assert not any("-f" in args for args in h2.backend.stream_calls[-1][0])
+
+    def test_options_apply_to_every_pod(self, h: Harness) -> None:
+        h.run("logs dev/shop --tail 5 -p -c web -f")
+        assert h.backend.stream_calls[-1][0][0] == ["logs", "pod/checkout-abc", "--tail", "5", "-c", "web",
+                                                    "--previous", "-f"]
+        h.run("logs dev/shop -a -f")
+        assert h.backend.stream_calls[-1][0][1] == ["logs", "pod/checkout-def", "--tail", "10", "--all-containers",
+                                                    "--prefix", "--max-log-requests", "20", "-f"]
+
+    def test_with_all_containers_each_line_names_its_container(self, h: Harness) -> None:
+        h.backend.stream_lines = {"pod/checkout-abc": ["[pod/checkout-abc/app] started", "plain line"]}
+        out = h.run("logs dev/shop -a")
+        assert "checkout-abc app │ started" in out
+        assert "checkout-abc │ plain line" in out
+
+    def test_log_text_is_printed_as_it_is(self, h: Harness) -> None:
+        long = "x" * 400
+        h.backend.stream_lines = {"pod/checkout-abc": ["[bold]not markup[/bold]", long]}
+        out = h.run("logs dev/shop")
+        assert "[bold]not markup[/bold]" in out and long in out
+
+    def test_more_pods_than_the_limit_is_refused_with_a_way_forward(self, h: Harness) -> None:
+        out = h.run("logs dev/shop --max-pods 1")
+        assert "/dev/shop has 2 pods to show; logs streams 1 at most" in out
+        assert "--max-pods 2" in out
+        assert h.backend.stream_calls == []
+
+    def test_nothing_to_show(self, h: Harness) -> None:
+        assert "No running pods in /dev/kong" in h.run("logs dev/kong")
+
+    def test_failures_are_summed_up(self, h: Harness) -> None:
+        h.backend.exit_code = 1
+        assert "logs failed for 2 of 2 pods" in h.run("logs dev/shop")
+        assert h.session.last_exit == 1
+
+    def test_one_pod_keeps_its_hundred_lines(self, h: Harness) -> None:
+        h.run("logs dev/shop/po/checkout-abc")
+        assert h.backend.interactive_calls[-1][0][2:4] == ["--tail", "100"]
+        assert h.backend.stream_calls == []
+
+    def test_help_says_where(self, h: Harness) -> None:
+        h.run("cd dev/shop")
+        assert "logs" in h.run("help")
+        assert "--max-pods" in h.run("help logs")
+
+
+class TestHelpSaysWhere:
+    """`help COMMAND` tells you where the command can be used; the "doesn't apply" error points there."""
+
+    def test_where_a_command_can_be_used(self, h: Harness) -> None:
+        assert "where: a pod, container, workload or job; or a namespace, app or pod list" in h.run("help logs")
+        assert "where: a secret" in h.run("help decode")
+        assert "where: anywhere" in h.run("help ls")
+        assert "where: inside a cluster" in h.run("help helm")
+
+    def test_the_error_that_points_at_help_is_true(self, h: Harness) -> None:
+        out = h.run("decode prod/shop")
+        assert "help decode shows where it can be used" in out
+        assert "where: a secret" in h.run("help decode")
+
+    def test_every_built_in_says_where(self, h: Harness) -> None:
+        for command in h.session.table.commands():
+            assert command.where, command.name
+
+    def test_the_help_flag_is_listed_with_the_options(self, h: Harness) -> None:
+        assert "-h, --help" in h.run("help ls")
+        assert "-h, --help" in h.run("help exec")
+        h.run("cd prod/shop")
+        assert "-h, --help" not in h.run("help k")  # everything after k belongs to kubectl
+
+    def test_tool_commands_say_when_they_ask_for_confirmation(self, h: Harness) -> None:
+        h.run("cd prod/shop")
+        for name in ("k", "helm"):
+            assert "changes the cluster asks for confirmation in protected environments" in h.run(f"help {name}")
+
+    def test_logs_summary_mentions_several_pods(self, h: Harness) -> None:
+        h.run("cd prod/shop")
+        line = next(l for l in h.run("help").splitlines() if l.strip().startswith("logs "))
+        assert "every pod" in line

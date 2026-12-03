@@ -1,0 +1,83 @@
+"""The selection made with `workon`: path patterns, kept as typed and resolved each time they are used.
+
+Patterns are absolute paths in which a segment may hold `*`, `?` or `[...]`, matching one segment of
+the tree: `/*/shop/app/checkout` is the checkout app in every environment, `po/order-*` every pod
+whose name starts with order-. They are kept as patterns, not nodes, because pods are renamed on
+every rollout: resolving at each use keeps the selection current.
+"""
+from __future__ import annotations
+
+from fnmatch import fnmatchcase
+from typing import Literal
+
+from bcome.errors import BcomeError
+from bcome.tree import Node
+
+Problem = tuple[str, BcomeError]  # (the path that could not be read, why)
+Relation = Literal["selected", "above", "below"]
+
+_GLOB = frozenset("*?[")
+
+
+def has_glob(segment: str) -> bool:
+    return bool(_GLOB & set(segment))
+
+
+def absolute(cwd: str, pattern: str) -> str:
+    """A pattern made absolute from where it was typed, with `.` and `..` worked out."""
+    parts: list[str] = [] if pattern.startswith("/") else [p for p in cwd.split("/") if p]
+    for part in pattern.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(part)
+    return "/" + "/".join(parts)
+
+
+def _segments(path: str) -> list[str]:
+    return [p for p in path.split("/") if p]
+
+
+def resolve_many(root: Node, patterns: list[str]) -> tuple[list[Node], list[Problem]]:
+    """Every node the patterns match, in pattern order and once each, and the places that couldn't be read.
+
+    A cluster that can't be reached is a problem for that branch only; the other branches still resolve.
+    """
+    found: dict[str, Node] = {}
+    problems: list[Problem] = []
+    for pattern in patterns:
+        frontier = [root]
+        for segment in _segments(pattern):
+            following: list[Node] = []
+            for node in frontier:
+                try:
+                    if has_glob(segment):
+                        following += [c for c in node.children() if fnmatchcase(c.segment, segment)]
+                    else:
+                        child = node.child(segment)
+                        if child is not None:
+                            following.append(child)
+                except BcomeError as exc:
+                    problems.append((node.path, exc))
+            frontier = following
+        for node in frontier:
+            found.setdefault(node.path, node)
+    return list(found.values()), problems
+
+
+def covers(patterns: list[str], path: str) -> Relation | None:
+    """How a path relates to the selection: selected itself, above something selected, below it, or none."""
+    target = _segments(path)
+    best: Relation | None = None
+    for pattern in patterns:
+        wanted = _segments(pattern)
+        shared = min(len(target), len(wanted))
+        if not all(fnmatchcase(target[i], wanted[i]) for i in range(shared)):
+            continue
+        if len(target) == len(wanted):
+            return "selected"
+        best = best or ("above" if len(target) < len(wanted) else "below")
+    return best

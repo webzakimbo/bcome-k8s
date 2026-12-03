@@ -1,0 +1,100 @@
+# Development
+
+## Rules
+
+The binding list is [.kiro/steering/project.md](../.kiro/steering/project.md). In short:
+
+- **Definition of done** (D30), with the same weight as the tests:
+  1. **General and extensible:** works for every user; anything that varies between teams goes through an extension point (plugins, selectors, settings, views), never hard-coded.
+  2. **Documented for the user where they will look:** in the CLI (`help`, `help COMMAND`, `--help`, completion) for anything runnable; in the user guide for techniques and patterns.
+  3. **Framework docs current in the same change:** architecture, decisions, development, status, and the plugin reference for public API.
+
+- **Test first.** Write the failing test, run it and see it fail, then write the code.
+- **Tests and coverage.** `pytest` must pass with coverage at or above 85% (`--cov-fail-under=85` in `pyproject.toml`).
+- **Never call a real cluster or AWS from tests.** `tests/conftest.py` also points `AWS_CONFIG_FILE` at a missing file, so tests never read your real AWS config.
+- **Errors.** Only `BcomeError` subclasses reach users.
+- **Colours.** Only `ui/theme.py` defines them. Cluster text is rendered as `Text`.
+- **Subprocesses.** Call them with argv lists, never shell strings or `str.split()`.
+- **Secrets.** Never put them in argv, on disk, or in logs.
+
+## Setup and running
+
+```sh
+uv venv -p 3.12 .venv
+uv pip install -p .venv/bin/python -e '.[dev]'
+.venv/bin/python -m pytest                     # full suite with coverage
+.venv/bin/python -m pytest tests/test_tree.py --no-cov -k apps   # one area, fast
+.venv/bin/bcome --root ../some-project --debug dev ls            # by hand, logging every kubectl/aws call
+```
+
+If PyPI is unreachable (some VPNs block it), add `--offline` to `uv pip install`, or set `UV_OFFLINE=1`. That works once the packages are in uv's cache.
+
+## Test layout
+
+| File | Covers |
+|---|---|
+| `test_config.py`, `test_views_spec.py` | config loading and validation |
+| `test_model.py` | kinds, status and health, containers, selectors |
+| `test_kubectl.py` | argv construction, registration, error classification, stdin, `aws`, SSO profile chain |
+| `test_tree.py` | node tree, relations, apps, resolution, completion |
+| `test_views_engine.py` | every retrieval type against the real example hierarchy |
+| `test_command_table.py` | parsing, usage, scoped registration |
+| `test_session.py` | every built-in command, end to end against `tests/fakes.py` |
+| `test_shell.py`, `test_cli.py` | prompt, completion, the shell loop, CLI dispatch, plugin loading |
+| `test_selection.py` | `workon`: patterns, resolution across environments, `cd` limits, dispatch with `many`/`per`, confirmation, logs together, plugins |
+| `test_toolshell.py` | the kubectl and Helm shells: scope, pipes, backslash commands, protected environments, prompt, completion |
+| `test_plugins.py`, `test_testing.py`, `test_http.py`, `test_portforward.py`, `test_search.py` | plugin API, test helpers, HTTP, tunnels, `go` |
+| `test_ui.py` | palette, rendering, escaping, no truncation |
+| `test_guide.py` | the user guide: install command, links, examples, completeness |
+
+Fixtures:
+
+- `tests/factories.py` builds Kubernetes objects.
+- `tests/fakes.py` has an in-memory namespace with a deployment, pods, a service, an ingress, a cronjob, a job, an autoscaler, a secret and Kong CRDs. It re-exports `bcome.testing.FakeBackend`.
+- `tests/test_session.py`'s `Harness` runs lines and captures output.
+
+## How to…
+
+### Add a built-in command
+
+1. Write tests in `tests/test_session.py`: output, the kubectl calls recorded on `h.backend`, where it applies and where it doesn't.
+2. Add a `cmd_<name>(session, node, args)` handler in `commands/builtin.py`, and register a `Command` in `build_table()` with its `Param`s, `applies` predicate and group. Set `writes=True` if it changes anything.
+3. Declare what it does with a `workon` selection: `many=` (`each` is the default; `together`, `one`, or `ignore` for navigation) and, if it works on a whole namespace or environment, `per=`. `help COMMAND` shows the result, and the table in "Working on a selection" in `06-commands.md` must list it.
+4. Give the `Command` a `where=` matching the "Where" column of `src/bcome/guide/06-commands.md`, and document it there. `test_guide.py` fails until both agree.
+5. Update `docs/architecture.md` if it changes how things fit together, and add a decision if you chose between alternatives (D30).
+
+### Extend the plugin API
+
+1. Add tests to `tests/test_plugins.py`, and to `tests/test_testing.py` if the fake backend needs to support it.
+2. Add the method or property to `Ctx` in `plugins.py`. If it needs a new backend call, add it to the `Backend` protocol (`k8s/store.py`), to `Kubectl`, and to `bcome.testing.FakeBackend`.
+3. Document it in the `ctx` reference in `src/bcome/guide/08-plugins.md`. `test_guide.py` requires every public `Ctx` member to be there.
+4. Projects that use the new member need the new bcome. Say so in the release notes, since older installs fail with `AttributeError` (see [status.md](status.md)).
+
+### Add a setting or a networks.yml field
+
+1. Add tests in `tests/test_config.py`.
+2. Add the key to `_SETTINGS_KEYS` or `_CLUSTER_KEYS` and the field to `Settings` or `ClusterConfig`, with validation.
+3. Document it in `04-settings.md` or `03-networks.md`. `test_guide.py` enforces this.
+4. If another tool reading `networks.yml` or `bcome.yml` could reject the key, it belongs in `bcome-eks.yml` only (decision D12).
+
+### Add a kind, relation or health rule
+
+Edit `k8s/model.py` (`KINDS`, `_STATUS`, `_INFO`) and `k8s/relations.py` (`related`, `RELATED_KINDS`), with tests in `test_model.py` and `test_tree.py`. Update the kinds and relations tables in `05-navigation.md`.
+
+### Change the user guide
+
+Edit `src/bcome/guide/*.md`. Every example block marked `# bcome/networks.yml`, `# bcome/bcome-eks.yml`, `# bcome/k8_hierarchy.yml` or `# bcome/plugins/<file>.py` is loaded by `test_guide.py`, so keep that first line on new examples. Projects refresh their copy with `bcome guide --force`.
+
+## Releasing
+
+There is no PyPI release. Users install from GitHub or a clone:
+
+1. Commit and push to `main` on `git@github.com:webzakimbo/bcome-k8s.git`.
+2. Users run `pipx install --force "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"`. If PyPI is blocked: pull the clone, then `UV_OFFLINE=1 pipx install --force --python "$(uv python find --managed-python 3.12)" <clone>`. Projects may wrap this in a script of their own.
+3. Bump `version` in `pyproject.toml` and `src/bcome/__init__.py` when the plugin API changes, so projects can tell versions apart.
+
+## Debugging
+
+- **`--debug`:** logs every kubectl and aws argv (never stdin input) and shows tracebacks for internal errors.
+- **Kubeconfig:** bcome's own is `~/.kube/bcome-eks`. Deleting it is safe; contexts are recreated on next use.
+- **Shell history:** `~/.cache/bcome-eks/history`, with `kubectl-history` and `helm-history` beside it for the tool shells. All are created readable by their owner only.

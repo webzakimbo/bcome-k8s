@@ -1,0 +1,143 @@
+# Architecture
+
+bcome is a single Python package (`src/bcome`) with three runtime dependencies: rich (output), prompt_toolkit (the shell), PyYAML and jsonpath-ng (configuration and views). It talks to clusters only through the `kubectl` and `aws` binaries.
+
+## Request flow
+
+```text
+bcome [--root] [--debug] [PATH] [COMMAND ARGS…]          cli.py
+  │
+  ├─ guide …                         → guide/ install, no project needed
+  ├─ load project                    config.py: networks.yml, bcome-eks.yml|bcome.yml, k8_hierarchy.yml
+  ├─ build command table             commands/builtin.py → commands/table.py
+  ├─ load plugins                    plugins.py: <project>/bcome/plugins/*.py (scoped commands)
+  ├─ build tree                      tree.py: RootNode → ClusterNode(s), one Kubectl backend each
+  └─ Session                         session.py
+       ├─ no args, a terminal        → shell.py run_shell (prompt_toolkit loop)
+       ├─ no args, piped stdin       → one line per command
+       ├─ COMMAND …                  → session.run_argv at the root
+       └─ PATH [COMMAND …]           → resolve PATH, then shell there or run the command
+                                        (`k` or `helm` with no arguments → toolshell.py run_tool_shell,
+                                         a loop of its own)
+```
+
+`Session.run_argv` is the single place where a command runs, for both the shell and the CLI:
+
+1. `shlex` splitting (shell only) and the command lookup. An unknown word that looks like a path navigates instead. If an earlier command changed the cluster, `revalidate` first points `cwd` at fresh nodes (see Freshness).
+2. If a `workon` selection is set and the command was given no path, it runs on the selection instead (see "Selections" below), unless its `many` is `ignore`. Otherwise:
+3. `--help` or `-h` re-dispatches as `help COMMAND`, unless the command is `verbatim` or the flag belongs to a command line being passed on (`exec -- ls --help`). Otherwise `CommandTable.parse`: the declared `Param`s, giving `UsageError` with the usage line on failure.
+3. Resolve `[PATH]` to a node. For scoped plugin commands, re-pick the registration that applies to that node.
+4. `check_applies`: the command's predicate on the node.
+5. `confirm_write` if the command `writes` and the environment is protected.
+6. Run the handler `(session, node, args)`. If the command `writes` and succeeded, `Session.changed(node)` drops the cache for that namespace.
+7. **The error boundary** (`Session.guarded`): every `BcomeError` is rendered as `✗ message` and `→ hint` (exit 1). `KeyboardInterrupt` gives "Interrupted" (130). Anything else gives "Internal error" with the traceback only under `--debug`. The tool shells run each of their lines through the same boundary.
+
+## Selections (`selection.py`, `Session._run_on_selection`)
+
+`workon` stores absolute path patterns in `Session.selection`; a segment may hold `*`, `?` or `[...]`. They are patterns, not nodes, so a selection survives pods being replaced: every use re-resolves them.
+
+- **Resolving:** `resolve_many(root, patterns)` walks one segment at a time, expanding globs against `children()`. A branch whose cluster can't be read becomes a problem for that branch; the other branches still resolve.
+- **Navigation:** `Session.navigate` refuses a node unless `covers(selection, path)` says it is selected, above something selected, or below it. `covers` compares segments with `fnmatch`, so it never calls a cluster; `ls` and `tree` use it for their ● and ○ marks.
+- **Dispatch:** each `Command` declares `many` (`each`, `together`, `one`, `ignore`, or a function of its parsed args, as `k` uses) and `per` (`node`, `namespace`, `cluster`). `_run_on_selection` resolves the patterns, lifts each node to the `per` level and drops duplicates, picks the scoped plugin registration for each target, skips targets the command doesn't apply to, and puts protected environments last.
+- **Changes:** when `writes` is set, or `changes(args)` says so (`k` and `helm` classify their command line), `_confirm_all` asks once per protected cluster before anything runs, and `confirm_write` skips clusters already confirmed for this command.
+- **`each`:** runs the handler per target with `session.targets = [target]`, under `render.target_heading`, catching `BcomeError` per target. A change stops at the first failure unless `--keep-going` (stripped from the line by `_dispatch`, and only accepted with a selection).
+- **`together`:** runs the handler once with `session.targets` holding every target; plugins read it as `ctx.targets`. `logs` uses this: `_logs_of_pods` batches one kubectl per pod by cluster, and `Session.run_streams` runs the clusters side by side in threads, with SIGINT ignored by bcome so Ctrl-C reaches every kubectl.
+
+**Two consoles.** `Session.out` prints a command's output on `console` (stdout). `Session.report` prints diagnostics (errors, warnings, hints) on `err`, which the CLI points at stderr. A session built without `err` (tests, `bcome.testing`) uses one console for both.
+
+**Freshness.** `Session.changed(node)` reloads the node's namespace (or its cluster, outside a namespace), which only empties caches, and marks the session stale. The next `_dispatch` calls `revalidate`, which re-resolves `cwd` and `previous` by path, moving up with a warning if the place has gone. If the cluster can't be asked at that moment the stale nodes stay, so `help` and `login` still run. `reload` uses the same code, strictly.
+
+## The node tree (`tree.py`)
+
+Every place has exactly one path. Nodes are built lazily and cached.
+
+| Node | Path | Children |
+|---|---|---|
+| `RootNode` (a `GroupNode`) | `/` | environments from `networks.yml` |
+| `CollectionNode` (a `GroupNode`) | `/emea` | its environments |
+| `ClusterNode` | `/prod` | `NamespaceNode`s: from `kubectl get namespaces`, or the `namespaces:` allow-list |
+| `NamespaceNode` | `/prod/shop` | `AppsNode` (if any apps) and one `KindNode` per kind with resources |
+| `AppsNode` | `/prod/shop/app` | `AppNode` per app (`k8s/apps.py`) |
+| `AppNode` | `/prod/shop/app/x` | `KindNode`s limited to the app's members |
+| `KindNode` | `/prod/shop/deploy` | `ResourceNode` per resource; segment is the kubectl short name |
+| `ResourceNode` | `/prod/shop/deploy/x` | related resources (`k8s/relations.py`) or containers |
+| `ContainerNode` | `…/po/x/app` | none (a leaf) |
+
+- **Resolution:** `resolve(start, text)` handles `/`, `..`, `.`, absolute and relative paths. `NotFoundError` hints list what does exist.
+- **Completion:** `complete_path` completes one segment at a time and swallows `BcomeError`, so a cluster that can't be reached gives no candidates instead of an error.
+- **Navigation:** `cd` may go to any node, leaves included, so commands can run on a container without a path.
+- **Protection:** `protected` comes from the environment's `ClusterConfig` and is inherited by every node below it.
+
+## Cluster data (`k8s/`)
+
+- **`kubectl.py` `Kubectl`, one per environment:**
+  - **Registration:** `ensure_registered` creates the context once with `aws eks update-kubeconfig --kubeconfig ~/.kube/bcome-eks --alias bcome-<account>-<cluster>`. That writes an exec-plugin user (`aws eks get-token`), so no token is ever stored or passed in argv.
+  - **Calls:** `get_json`, `text(input=…)`, `interactive`, `piped` (kubectl's output through a local pipeline), `stream` (several kubectl processes at once, line by line), `helm`, `spawn` (port-forward), `aws`.
+  - **Waiting:** every captured call runs inside `self.busy(label)`. The CLI sets `busy` to a spinner on stderr when stderr is a terminal. Only the main thread announces, because Tab completion asks the cluster from a thread while the prompt owns the screen.
+  - **Errors:** `classify` turns stderr into `AuthError`, `NetworkError`, `NotFoundError` or `KubectlError`, each with a hint.
+  - **Login:** `sso_profile` follows `source_profile` chains in the AWS config, for `login` and the expired-session hint.
+- **`store.py` `NamespaceStore`:** loads all "bulk" kinds of a namespace in one `kubectl get pods,deployments,… -o json`. It fetches other kinds (secrets, CRDs) on demand, caches everything until `reload`, and is thread-safe because completion runs in a thread. `Backend` is the protocol `Kubectl` and the test fakes implement.
+- **`model.py`:**
+  - `Kind` (names, short names, bulk or not) and `Resource` (accessors, age, `status`, `info`).
+  - `Status` / `Health` (ok, warn, bad, neutral) per kind.
+  - `Container` (merges spec and status) and `selector_matches` (matchLabels and matchExpressions).
+- **`relations.py`:** what is "below" a resource. Workloads and services go to selected pods, pods to containers, cronjobs to jobs, jobs to pods, ingresses to backend services, autoscalers to their target.
+- **`apps.py`:** groups a namespace into apps. First by `app_labels`, own or pod-template labels. Then selectors (workloads and services join the app of the pods they select), then ingresses and autoscalers join through their targets.
+
+## Commands (`commands/`)
+
+- **`table.py`:**
+  - **`Command`:** name, summary, group, handler, `Param`s, `applies` predicate, `writes`, `prepare` hook, `scoped`.
+  - **`CommandTable`:** registration (scoped commands may share a name; nothing may shadow a built-in) and `get(name, node)`.
+  - **Parsing:** a small purpose-built parser, with optional positionals before required ones, `rest` positionals, `--`, negative numbers, and `--opt=value`. It also produces the `usage` and `details` used by `help`.
+- **`builtin.py`:** all 24 built-in commands and their rendering. Each declares where it applies, so `help` and completion only offer what works at the current node.
+- **`verbatim` commands:** `k` and `helm` set `verbatim=True`, so the table hands every word after the name to the tool untouched (leading flags and `--` included) instead of parsing options.
+- **`logs` on several pods:** at a namespace, an app or a pod list, or on a selection, `_logs_of_pods` builds one `kubectl logs pod/NAME …` for each pod, grouped by cluster (with `-n` on each when a cluster's pods span namespaces), and runs them together through `Session.run_streams` → `Backend.stream`. Each line comes back with the index of its pod and is printed with that pod's colour and a label naming as much of `env/namespace/pod` as is needed to tell them apart (`render.stream_line`).
+
+## Tool shells (`toolshell.py`)
+
+`k` and `helm` with no arguments run `run_tool_shell(session, tool)`: a read loop whose lines are command lines for that tool. A `Tool` (`KUBECTL`, `HELM`) holds what differs: its name, which command lines change the cluster, and its completion candidates.
+
+- **Scope:** always `session.cwd`: the cluster's context, plus the namespace when inside one (`-n` for kubectl, `--namespace` for helm, both through bcome's kubeconfig). `\cd` changes `cwd`, so it moves the scope; the shell closes if `cwd` leaves the cluster.
+- **Lines:** `split_pipe` cuts at the first unquoted `|`. The left side is `shlex`-split into the tool's argv; the right side, the user's own text, goes to `sh -c` (`Backend.piped`, or `Backend.helm(pipeline=…)`). A leading backslash sends the rest of the line to `Session.run_line` as a bcome command; opening a second tool shell from inside one is refused.
+- **Changes:** `Tool.changes(argv)` is an allow-list of verbs that read or work locally; anything else calls `Session.confirm_write` first, so protected environments ask, and on success `Session.changed`. One-shot `k ARGS…` and `helm ARGS…` use the same `run_tool`.
+- **Reading lines:** with `Session.interactive` (a terminal on stdin and stdout, set in `cli.py`) the reader is `shell.tool_reader`: its own prompt, toolbar, `ToolCompleter` and history file. Otherwise it reads through `Session.ask`, which is what tests and piped input use.
+- **Completion:** `kubectl_candidates` (verbs, kinds, names, `kind/name`) reads only the cached `NamespaceStore` and never sends a guessed kind to the cluster. `helm_candidates` offers commands and subcommands and never asks the cluster.
+
+## Plugins (`plugins.py`)
+
+- **Loading:** `load_plugins(dir, table)` imports every `<project>/bcome/plugins/*.py` as `bcome_plugins.<name>`, a synthetic package, so `_helper.py` files are importable. Import failures and name clashes are returned as `ConfigError`s and shown as warnings; they never stop bcome.
+- **`@command`:** builds a scoped `Command` whose `applies` is a `Selector` (env and namespace globs, kinds, name glob, labels). Plugin commands never apply at `/` or in a collection.
+- **`Ctx`:**
+  - **Where it runs:** `node`, `env`, `namespace`, `resource`, `cluster`, `protected`.
+  - **Input:** `value`, `ask`, `confirm`.
+  - **Cluster:** `kubectl(input=…)`, `get_json`, `attach`, `aws`, `service`, `port_forward`, `http`.
+  - **Output:** `out`, `info`, `success`, `warning`, `table`, `show`, `repeat`.
+  - Plugins must use only `bcome.plugins` and `bcome.errors`.
+- **`testing.py`:** `PluginSession` runs a real session over a project directory against `FakeBackend`, with scripted `aws_results` and recorded calls (`interactive_calls`, `piped_calls`, `helm_calls`, `stream_calls`). `tunnels(port)` redirects `ctx.port_forward` to a local test server.
+
+## Views (`views/`)
+
+- **`spec.py`:** parses and strictly validates `k8_hierarchy.yml`. Top-level mappings are allowed as YAML anchors. It checks the seven retrieval types and compiles every JSONPath at load time.
+- **`engine.py`:** `build_view(view, store)` returns `ViewItem` trees, drawn by the `view` command.
+
+## Output (`ui/`)
+
+- **`theme.py`:** the only place colours exist: the Solarized `PALETTE`, the rich `THEME` (`bc.*` styles) and `PROMPT_STYLES`. `make_console` disables colour when output isn't a terminal or `NO_COLOR` is set, and uses 240 columns when piped.
+- **`render.py`:** title lines and trees (glyphs `▐▆`, `├───╸`, `└───╸`); tables (identifier columns never wrap, only the last column does); key/value grids; `✗ / ! / ✓` messages; `stream_line` for lines from several sources; `busy`, the spinner.
+- **Escaping:** text from clusters is always a `rich.text.Text`, never markup. `ctx.out(str)` prints literally and unwrapped.
+
+## Configuration (`config.py`)
+
+- **Project root:** `--root`, then `$BCOME_ROOT`, then the nearest parent containing `bcome/networks.yml`.
+- **Files:** `networks.yml` gives `CollectionConfig` / `ClusterConfig`. Settings come from `bcome/bcome-eks.yml` if present, else `bcome/bcome.yml`. `protected:` in settings marks clusters, alongside `protected: true` in `networks.yml`.
+- **Validation:** unknown keys, wrong types and missing fields are `ConfigError`s naming the file and key.
+
+## The user guide (`guide/`)
+
+Ten Markdown pages shipped as package data. `bcome guide [DIR] [--force]` copies them into a workspace. `tests/test_guide.py` keeps them honest:
+
+- every config and plugin example in them is loaded with the real loaders;
+- the plugin-testing example runs under pytest;
+- every built-in command, setting, cluster field, retrieval type and `ctx` member must be documented;
+- links must resolve.

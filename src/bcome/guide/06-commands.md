@@ -1,0 +1,190 @@
+# Commands
+
+`help` lists the commands that make sense where you are; `help COMMAND` explains one, and so does `COMMAND --help` (or `-h`). Commands work the same in the shell and from your own shell (`bcome [PATH] COMMAND …`).
+
+`[PATH]` means the command runs where you are unless you give a path. A command used somewhere it doesn't apply says so, e.g. `'logs' doesn't apply to /prod/store/svc/catalog-api (svc)`, and `help logs` says where it does: the "Where" column below.
+
+## Navigate
+
+| Command | Where | What it does |
+|---|---|---|
+| `ls [PATH] [-o {json,yaml}]` | anywhere | list what is here with health. `-o` prints raw data for scripts |
+| `cd [TARGET]` | anywhere | move (`..` up, `-` back, `/` or nothing for the top) |
+| `go TERM` | anywhere | jump to the best match for part of a name. See [Navigation](05-navigation.md#finding-things-go) |
+| `tree [PATH] [--depth DEPTH]` | anywhere | draw everything below a path, 3 levels by default. At the top it shows environments without contacting clusters |
+| `view [NAME] [PATH]` | anywhere; drawing needs a namespace | with no name, list the views in `k8_hierarchy.yml`; with a name, draw that view for the namespace. See [Views](07-views.md) |
+| `workon [--add \| --drop \| --clear] [PATHS...]` | anywhere | select paths that commands given no path then act on, across namespaces and environments. With no arguments, show the selection and what it matches now. See [Working on a selection](#working-on-a-selection) |
+
+## Inspect
+
+| Command | Where | What it does |
+|---|---|---|
+| `describe [PATH]` | a resource or container | `kubectl describe`. On a container, describes its pod |
+| `yaml [PATH]` | a resource or container | the object as YAML, without `managedFields` |
+| `env [PATH]` | a pod or container | a container's environment variables; references show as `<secretKeyRef name/key>` |
+| `decode [PATH] [-k KEY] [-o {json,yaml}]` | a secret | the secret's values decoded from base64. `-k KEY` prints that one value and nothing else, for piping. Values that aren't text show as `<binary, N bytes>`. `read` is another name for it |
+| `events [PATH] [-w]` | a cluster, namespace, app, resource or container | recent events, oldest first. `-w` shows warnings only. On a cluster, all namespaces |
+
+## Interact
+
+These hand your terminal to kubectl. Ctrl-C stops them and returns you to bcome.
+
+| Command | Where | What it does |
+|---|---|---|
+| `logs [PATH] [-f] [--no-follow] [--tail TAIL] [-c CONTAINER] [-a] [-p] [--max-pods MAX_PODS]` | a pod, container, workload or job; or a namespace, app or pod list | the last 100 lines, then new lines as they arrive until Ctrl-C. When output is piped it prints and stops; `--no-follow` does that at a terminal too, and `-f` forces following. Shows the app container: the pod's `kubectl.kubernetes.io/default-container` annotation, else its only non-init container. `-c` picks another, `-a` shows every container (sidecars and init containers included) with a prefix. `-p` shows the previous (crashed) container. On a namespace, an app or a pod list it shows [every pod at once](#logs-of-several-pods) |
+| `shell [PATH] [-c CONTAINER] [--command COMMAND]` | a pod, container or workload | `kubectl exec -it … /bin/sh`. On a workload it picks a ready pod. `--command bash` for another shell |
+| `exec [PATH] [-c CONTAINER] COMMAND...` | a pod, container or workload | run one command: `exec -- ls -la /tmp`. Put the path before `--`: `exec po/catalog-api-x -- env` |
+| `tunnel [PATH] [PORTS]` | a pod, container, service, deployment or statefulset | `kubectl port-forward`. `PORTS` is `8080` or `9000:8080` (local:remote); without it, the first port of the service or container |
+| `k [ARGS...]` | inside a cluster | on its own, open the [kubectl shell](#the-kubectl-shell). With arguments, run that one kubectl command against this cluster, and this namespace when you are in one: `k get pods -o wide`, `k top pods`. `kubectl` is another name for it |
+
+| `helm [ARGS...]` | inside a cluster | the same for Helm: on its own, open a [Helm shell](#the-helm-shell); with arguments, run that one helm command: `helm ls`, `helm get values catalog-api` |
+
+## Change
+
+These ask for confirmation in a [protected environment](04-settings.md#protected-environments).
+
+| Command | Where | What it does |
+|---|---|---|
+| `restart [PATH]` | a deployment, statefulset or daemonset | `kubectl rollout restart` |
+| `scale [PATH] REPLICAS` | a deployment or statefulset | set the replica count (0 or more) |
+| `trigger [PATH]` | a cronjob | create a Job from it now, named `<cronjob>-manual-<timestamp>` |
+
+## Session
+
+| Command | Where | What it does |
+|---|---|---|
+| `reload [PATH]` | anywhere | fetch fresh data from the cluster |
+| `login` | inside a cluster | `aws sso login --profile <profile>` for this environment |
+| `help [COMMAND]` | anywhere | list commands, or explain one |
+| `exit` (or `quit`) | anywhere | leave bcome; Ctrl-D does the same |
+
+## Working on a selection
+
+`workon` picks a set of places once; afterwards, commands given no path act on all of them. It is how you run the same thing in several namespaces or environments without a loop.
+
+```text
+dev shop ❯ workon /*/shop/app/checkout          # the checkout app in every environment
+dev shop [3 selected] ❯ describe                # each one in turn, under a heading per path
+dev shop [3 selected] ❯ logs                    # all their pods in one stream, labelled env/namespace/pod
+dev shop [3 selected] ❯ k get pods -o wide      # once for each selected namespace
+dev shop [3 selected] ❯ restart                 # confirms prod first, then runs dev, staging, prod
+dev shop [3 selected] ❯ workon --clear
+```
+
+**Choosing what to select.** `workon PATHS...` replaces the selection; `--add` adds to it, `--drop` removes patterns from it, `--clear` empties it, and `workon` on its own lists each pattern with what it matches now. Paths are relative to where you are or absolute, and `*` (also `?` and `[...]`) matches within one segment: `po/order-*`, `app/*`, `/*/shop/app/checkout`. A selection may span environments. It holds the patterns you typed, not the objects they found, so it stays right as pods are replaced: each command looks the patterns up again. A pattern that matches nothing when you add it is refused.
+
+**How commands use it.** A path given to a command always wins: `describe deploy/x` describes `deploy/x` alone. Without a path, `help COMMAND` says what the command does with a selection:
+
+| With a selection, a command given no path… | Commands |
+|---|---|
+| runs on each selected target in turn | `describe`, `yaml`, `env`, `decode`, `events`, `exec`, `restart`, `scale`, `trigger`, and plugin commands unless they say otherwise |
+| runs once for each selected namespace, or environment | `k ARGS...`, `helm ARGS...`, `view NAME` (namespace); `login` (environment) |
+| runs on all of them at once | `logs` |
+| is refused, because it needs one place | `shell`, `tunnel`, and `k` or `helm` without arguments (the shells) |
+| ignores it | `ls`, `cd`, `go`, `tree`, `reload`, `help`, `workon`, `exit` |
+
+- **Targets a command doesn't apply to** are skipped, and the skipped paths are listed. If none apply, the command says so.
+- **Output** of each target comes under a `── /path ──` heading. `-o json|yaml` needs a single target.
+- **Failures.** A read carries on to every target and lists the ones that failed at the end. A change stops at the first failure and lists what it didn't reach; `--keep-going` runs the rest anyway. The exit status is that of the first failure.
+- **Protected environments** among the targets are each confirmed once, before anything runs: answer no to any and nothing changes. Targets in protected environments run last.
+- **An environment that can't be reached** is reported, and the other targets still run.
+
+**Staying inside it.** While a selection is set, `cd`, `go` and typing a path only go to selected places, to what is above them (so you can always go up to `/`) or to what is below them. `ls` and `tree` mark selected rows with ● and rows with something selected below them with ○. The prompt shows how many places are selected (`[3 selected]`), and the bottom bar the patterns. The selection lasts until you change it or leave bcome.
+
+## Logs of several pods
+
+On a namespace, an app or a pod list (`/prod/store`, `app/catalog-api`, `po`), `logs` follows every pod there at once. Each line starts with its pod, in a colour of its own:
+
+```text
+prod store app/catalog-api ❯ logs
+catalog-api-7d9f-x2k4 │ GET /store/SKU123 200 12ms
+catalog-api-7d9f-m8q1 │ GET /health 200 1ms
+catalog-api-7d9f-x2k4 │ POST /store 201 48ms
+```
+
+- **History** is 10 lines for each pod unless you pass `--tail`.
+- **Which pods:** every pod that hasn't finished. Completed pods (old job runs) are left out; go to one to read it.
+- **How many:** 20 at most, because each pod is one kubectl process. Past that, `logs` says how many there are and how to go on: narrow down to an app or a workload, or raise the limit with `--max-pods`.
+- **Containers:** the same rule as for one pod. With `-a`, each line names its container after the pod.
+- **A pod that can't be read** (still starting, no such container) shows kubectl's message on its own line, and the rest carry on. If any failed, `logs` says how many when it ends.
+- **Ctrl-C** stops them all and returns you to bcome. Piped, it prints the history and stops: `bcome prod/store logs --tail 50 | grep ERROR`.
+
+On a workload (`deploy/catalog-api`), `logs` is still kubectl's own `logs deployment/…`, which picks one of its pods. For all of them, use the app or `po`.
+
+## The kubectl shell
+
+`k` on its own opens a kubectl shell: a prompt where every line is a kubectl command, already pointed at the cluster you are in and, inside a namespace, at that namespace.
+
+```text
+dev store/deploy ❯ k
+
+    ▐▆   kubectl   /dev/store
+    Each line runs as kubectl in namespace store of demo-dev-cluster.
+    \? help · \q back to bcome
+
+dev store kubectl ❯ get pods -o wide
+dev store kubectl ❯ get secret db-creds -o json | jq '.data | keys'
+dev store kubectl ❯ \cd ../payments
+dev payments kubectl ❯ rollout status deploy/payments-api
+dev payments kubectl ❯ \q
+dev payments ❯
+```
+
+| You type | What happens |
+|---|---|
+| a kubectl command, without the word `kubectl` | it runs with this cluster's context and this namespace. At a cluster there is no namespace, so pass `-n` or `-A`. A `-n` of your own wins |
+| `get pods \| grep api` | kubectl's output is piped through local commands |
+| `\ls`, `\tree`, `\cd PATH`, `\events -w`, … | a backslash runs a bcome command. `\cd` moves what the shell is scoped to, and the prompt follows. Leaving the cluster (`\cd /`) closes the shell |
+| `\r` | log in again (the same as `login`) |
+| `\?` | help |
+| `\q`, `exit`, `quit` or Ctrl-D | back to bcome |
+| a line starting with `#` | nothing: it is a comment |
+
+- **Scope.** The prompt shows what kubectl is pointed at: the environment, the namespace, then `kubectl`. Anywhere inside a namespace (on a deployment, a pod, a container) the scope is that namespace.
+- **Completion.** Tab completes kubectl verbs, kinds (the ones this namespace has come first), resource names and `kind/name`. After a backslash it completes bcome commands and paths.
+- **History** is kept apart from bcome's, in `~/.cache/bcome-eks/kubectl-history`.
+- **Protected environments.** A command that can change the cluster asks you to type the environment's name first. Reads (`get`, `describe`, `top`, `rollout status`, …), commands that work inside a pod (`logs`, `exec`, `port-forward`, `cp`) and anything with `--dry-run` or `--help` don't ask. A verb bcome doesn't know, such as a kubectl plugin, is treated as a change. `k ARGS...` follows the same rule.
+- **Fresh data afterwards.** When a command that changes the cluster succeeds, bcome forgets what it had cached for that namespace, so `\ls` or the next `ls` shows the result.
+- **Ctrl-C** clears the line or stops the running kubectl command; it never leaves the shell.
+
+## The Helm shell
+
+`helm` works the same way for Helm: on its own it opens a shell where every line is a helm command for this cluster and namespace, and `helm ARGS...` runs one command.
+
+```text
+dev store ❯ helm
+dev store helm ❯ list
+dev store helm ❯ get values catalog-api | grep image
+dev store helm ❯ history catalog-api
+dev store helm ❯ \q
+```
+
+Everything in [the kubectl shell](#the-kubectl-shell) applies: the scope and the prompt, pipes, backslash commands, `\r`, `\?`, `\q`, its own history (`helm-history`). The differences:
+
+- **It needs Helm 3** on your `PATH`, or `helm_bin` in [settings](04-settings.md). helm uses bcome's kubeconfig and context, so it reaches the cluster with the same login as kubectl.
+- **Completion** covers helm's commands and their subcommands (`get values`, `repo update`, …), not release names.
+- **Protected environments.** `install`, `upgrade`, `uninstall`, `rollback`, `test` and any plugin bcome doesn't know ask for the environment's name first. Reading releases (`list`, `status`, `get`, `history`, `diff`), local chart and repository work (`template`, `lint`, `repo`, `pull`, …) and anything with `--dry-run` don't.
+- **One shell at a time.** From either shell, a single command for the other tool works behind a backslash (`\k get pods`, `\helm list`); to open the other shell, leave this one first.
+
+## From your own shell
+
+```sh
+bcome                               # shell at the top
+bcome prod/store                   # shell in a namespace
+bcome prod/store k                 # kubectl shell in a namespace; leaving it returns to your shell
+bcome prod/store/deploy ls         # one command at a path, then exit
+bcome ls prod/store/po -o json     # or pass the path to the command
+bcome guide [DIR] [--force]         # install this guide (no project needed)
+bcome --root ~/my-project ls        # use a project from elsewhere
+bcome --debug prod ls               # show every kubectl/aws call
+```
+
+Exit status is 0 on success and 1 when a command fails (2 for bad global options). For kubectl commands that bcome hands over to (`logs`, `k`, …), bcome exits with kubectl's status; the kubectl and Helm shells exit with the status of their last command.
+
+Errors, warnings and the "waiting for the cluster" spinner go to stderr, so output you pipe stays clean: `bcome ls prod/store/po -o json | jq` gets JSON or nothing.
+
+## Quoting
+
+The shell splits arguments like a POSIX shell, so quote anything with spaces: `k get pods -l 'app in (a, b)'`. Everything after `k` reaches kubectl exactly as typed, flags and `--` included: `k -n kube-system get pods`, `k exec catalog-api-x -- ls -la`.
+
+Nothing bcome sends to kubectl or helm goes through a system shell. The one place a system shell runs is the part after `|` in the kubectl and Helm shells, which is your own local pipeline (`sh -c`).

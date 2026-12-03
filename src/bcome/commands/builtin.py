@@ -1,0 +1,996 @@
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import re
+import shlex
+from typing import Any, Callable
+
+import yaml
+from rich.console import Group, RenderableType
+from rich.text import Text
+
+from bcome.commands.table import Command, CommandTable, Param
+from bcome.config import ClusterConfig
+from bcome.errors import Aborted, ConfigError, NotFoundError, UsageError
+from bcome.k8s.model import Container, Health, Resource, Status, short_image
+from bcome.selection import absolute, covers, resolve_many
+from bcome.session import ExitRequested, Session
+from bcome.toolshell import HELM, KUBECTL, Tool, run_tool, run_tool_shell
+from bcome.tree import (
+    AppNode,
+    AppsNode,
+    ClusterNode,
+    CollectionNode,
+    ContainerNode,
+    GroupNode,
+    KindNode,
+    NamespaceNode,
+    Node,
+    ResourceNode,
+    resolve,
+)
+from bcome.ui import render
+from bcome.views.engine import ViewItem, build_view
+
+GROUPS = ("Navigate", "Inspect", "Interact", "Change", "Session")
+WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")
+_PORTS_RE = re.compile(r"^\d{1,5}(:\d{1,5})?$")
+
+Predicate = Callable[[Node], bool]
+
+PATH = Param("path", "Where to run it (default: here)", positional=True, optional=True, completes="path")
+OUTPUT = Param("output", "Machine-readable output", short="-o", choices=("json", "yaml"))
+CONTAINER = Param("container", "Container name", short="-c", completes="container")
+
+
+def kinds(*names: str) -> Predicate:
+    def check(node: Node) -> bool:
+        return isinstance(node, ResourceNode) and node.resource.kind.name in names
+    return check
+
+
+def either(*predicates: Predicate) -> Predicate:
+    return lambda node: any(p(node) for p in predicates)
+
+
+def is_container(node: Node) -> bool:
+    return isinstance(node, ContainerNode)
+
+
+def is_resource(node: Node) -> bool:
+    return isinstance(node, ResourceNode)
+
+
+def in_cluster(node: Node) -> bool:
+    return node.cluster_node is not None
+
+
+def has_pods(node: Node) -> bool:
+    """Places that stand for several pods at once: a namespace, an app, a list of pods."""
+    return isinstance(node, (NamespaceNode, AppNode)) or (isinstance(node, KindNode) and node.kind.name == "Pod")
+
+
+def non_negative(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise UsageError("REPLICAS must be 0 or more")
+    return value
+
+
+def _backend(node: Node):  # noqa: ANN202
+    cluster = node.cluster_node
+    assert cluster is not None
+    return cluster.backend
+
+
+def _namespace(node: Node) -> str:
+    ns = node.namespace_node
+    assert ns is not None
+    return ns.segment
+
+
+def _target(resource: Resource) -> str:
+    return f"{resource.kind.name.lower()}/{resource.name}"
+
+
+def _strip(raw: dict[str, Any]) -> dict[str, Any]:
+    metadata = {k: v for k, v in (raw.get("metadata") or {}).items() if k != "managedFields"}
+    return {**raw, "metadata": metadata} if "metadata" in raw else dict(raw)
+
+
+HEALTH_KINDS = frozenset({"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "PersistentVolumeClaim"})
+
+
+def _health_summary(resources: list[Resource]) -> Text:
+    resources = [r for r in resources if r.kind.name in HEALTH_KINDS]  # services etc. have no health
+    counts = {h: 0 for h in Health}
+    for r in resources:
+        counts[r.status.health] += 1
+    if counts[Health.NEUTRAL] == len(resources):
+        return Text("")
+    words = ((Health.OK, "ok"), (Health.WARN, "warn"), (Health.BAD, "bad"), (Health.NEUTRAL, "idle"))
+    parts = [render.status_text(Status(f"{counts[h]} {word}", h)) for h, word in words if counts[h]]
+    return Text(" · ", style="bc.muted").join(parts)
+
+
+# --------------------------------------------------------------------------- navigate
+
+def cmd_cd(session: Session, node: Node, args: dict[str, Any]) -> None:
+    target = args["target"]
+    if not target:
+        session.navigate(session.root)
+    elif target == "-":
+        session.navigate(session.previous)
+    else:
+        session.navigate(session.resolve(target))
+
+
+def cmd_go(session: Session, node: Node, args: dict[str, Any]) -> None:
+    from bcome.search import best_is_clear, candidates, rank
+
+    term = args["term"]
+    ranked = rank(term, candidates(session))
+    if not ranked:
+        raise NotFoundError(f"Nothing matches '{term}'",
+                            hint="go searches environments, this cluster's namespaces and namespaces you've opened.")
+    if best_is_clear(term, ranked):
+        session.navigate(ranked[0])
+        return
+    shown = ranked[:10]
+    rows = [[str(i), Text(n.path, "bc.key"), n.type_label,
+             render.status_text(n.resource.status) if isinstance(n, ResourceNode) else ""]
+            for i, n in enumerate(shown, start=1)]
+    session.out(render.table(["#", "PATH", "TYPE", "STATUS"], rows))
+    try:
+        answer = session.ask(f"Go to [1-{len(shown)}]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    if not answer.isdigit() or not 1 <= int(answer) <= len(shown):
+        raise Aborted("Nothing chosen.")
+    session.navigate(shown[int(answer) - 1])
+
+
+def cmd_ls(session: Session, node: Node, args: dict[str, Any]) -> None:
+    if args["output"]:
+        _emit(session, _raw_of(node), args["output"])
+        return
+    session.out(*_listing(session, node))
+
+
+def _emit(session: Session, data: Any, fmt: str) -> None:
+    if fmt == "json":
+        session.out_raw(json.dumps(data, indent=2, default=str))
+    else:
+        session.out_raw(yaml.safe_dump(data, sort_keys=False, default_flow_style=False).rstrip())
+
+
+def _raw_of(node: Node) -> Any:
+    if isinstance(node, GroupNode):
+        return [_env_record(c) for c in node.children()]
+    if isinstance(node, ClusterNode):
+        return [c.segment for c in node.children()]
+    if isinstance(node, NamespaceNode):
+        return {c.segment: [r.name for r in c.resources()] for c in node.children() if isinstance(c, KindNode)}
+    if isinstance(node, AppsNode):
+        return {a.name: [{"kind": r.kind.name, "name": r.name} for r in a.members] for a in node.namespace.apps()}
+    if isinstance(node, AppNode):
+        return [_strip(r.raw) for r in node.members()]
+    if isinstance(node, KindNode):
+        return [_strip(r.raw) for r in node.resources()]
+    if isinstance(node, ResourceNode):
+        return _strip(node.resource.raw)
+    assert isinstance(node, ContainerNode)
+    return node.container.spec
+
+
+def _env_record(node: Node) -> dict[str, Any]:
+    if isinstance(node, ClusterNode):
+        c = node.config
+        return {"name": c.name, "type": "cluster", "cluster_name": c.cluster_name, "account_id": c.account_id,
+                "region": c.region, "profile": c.profile, "protected": c.protected}
+    return {"name": node.segment, "type": "collection"}
+
+
+_MARKS = {"selected": "● ", "above": "○ "}
+
+
+def _marked(session: Session, path: str, text: Text) -> Text:
+    """A name with a mark for the `workon` selection: ● selected, ○ something below it is selected."""
+    if not session.selection:
+        return text
+    return Text(_MARKS.get(covers(session.selection, path) or "", "  "), "bc.highlight").append_text(text)
+
+
+def _listing(session: Session, node: Node) -> list[RenderableType]:
+    now = session.now()
+    if isinstance(node, GroupNode):
+        rows = []
+        for child in node.children():
+            if isinstance(child, ClusterNode):
+                c: ClusterConfig = child.config
+                note = Text("protected", "bc.protected") if c.protected else Text("")
+                if c.description:
+                    note.append(("  " if c.protected else "") + c.description, "bc.muted")
+                rows.append([_marked(session, child.path, Text(c.name, "bc.env")), "cluster", c.cluster_name,
+                             c.account_id, c.region, note])
+            else:
+                assert isinstance(child, CollectionNode)
+                rows.append([_marked(session, child.path, Text(child.segment, "bc.env")), "collection", "", "", "",
+                             Text(child.config.description, "bc.muted")])
+        return [render.title("environments", node.path),
+                render.table(["ENV", "TYPE", "CLUSTER", "ACCOUNT", "REGION", "NOTE"], rows)]
+    if isinstance(node, ClusterNode):
+        rows = []
+        for ns in node.children():
+            assert isinstance(ns, NamespaceNode)
+            phase = str(ns.resource.state.get("phase", "")) if ns.resource else ""
+            status = Status(phase, Health.OK if phase == "Active" else Health.NEUTRAL)
+            rows.append([_marked(session, ns.path, Text(ns.segment, "bc.namespace")), render.status_text(status),
+                         ns.resource.age(now) if ns.resource else ""])
+        return [render.title("cluster", node.path), render.table(["NAME", "STATUS", "AGE"], rows)]
+    if isinstance(node, NamespaceNode):
+        rows = []
+        for child in node.children():
+            if isinstance(child, AppsNode):
+                apps = node.apps()
+                members = [r for app in apps for r in app.members]
+                rows.append([_marked(session, child.path, Text(child.segment, "bc.key")), str(len(apps)),
+                             _health_summary(members),
+                             Text("Applications", "bc.muted")])
+                continue
+            assert isinstance(child, KindNode)
+            resources = child.resources()
+            rows.append([_marked(session, child.path, Text(child.segment, "bc.key")), str(len(resources)),
+                         _health_summary(resources),
+                         Text(child.kind.name, "bc.muted")])
+        return [render.title("namespace", node.path), render.table(["KIND", "COUNT", "HEALTH", ""], rows)]
+    if isinstance(node, AppsNode):
+        rows = [[_marked(session, f"{node.path}/{a.name}", Text(a.name, "bc.key")),
+                 Text(_member_counts(a.members), "bc.muted"), _health_summary(a.members)]
+                for a in node.namespace.apps()]
+        return [render.title("apps", node.path), render.table(["APP", "MEMBERS", "HEALTH"], rows)]
+    if isinstance(node, AppNode):
+        return [render.title("app", node.path), _resource_table(session, node.members())]
+    if isinstance(node, KindNode):
+        resources = node.resources()
+        if not resources:
+            return [render.title(node.kind.plural, node.path), render.info("    nothing here")]
+        rows = [[_marked(session, f"{node.path}/{r.name}", Text(r.name, "bc.key")), render.status_text(r.status),
+                 r.age(now), Text(r.info, "bc.muted")] for r in resources]
+        return [render.title(node.kind.plural, node.path), render.table(["NAME", "STATUS", "AGE", "INFO"], rows)]
+    if isinstance(node, ResourceNode):
+        return _resource_listing(session, node)
+    assert isinstance(node, ContainerNode)
+    return [render.title("container", node.path), Text(""), render.key_values(_container_facts(node.container))]
+
+
+def _resource_listing(session: Session, node: ResourceNode) -> list[RenderableType]:
+    r = node.resource
+    facts: list[tuple[str, str | Text]] = [("status", render.status_text(r.status)), ("age", r.age(session.now()))]
+    if r.info:
+        facts.append(("info", r.info))
+    out: list[RenderableType] = [render.title(r.kind.name, node.path), Text(""), render.key_values(facts)]
+    children = node.children()
+    if node.is_leaf:
+        return out
+    if not children:
+        return [*out, Text(""), render.info("    no related resources")]
+    if all(isinstance(c, ContainerNode) for c in children):
+        rows = [[Text(c.container.name, "bc.key"), render.status_text(c.container.status),
+                 str(c.container.restarts), Text(short_image(c.container.image), "bc.muted")]
+                for c in children if isinstance(c, ContainerNode)]
+        return [*out, render.table(["CONTAINER", "STATUS", "RESTARTS", "IMAGE"], rows)]
+    resources = [c.resource for c in children if isinstance(c, ResourceNode)]
+    return [*out, _resource_table(session, resources)]
+
+
+def _resource_table(session: Session, resources: list[Resource]) -> RenderableType:
+    now = session.now()
+    rows = [[Text(r.name, "bc.key"), r.kind.short, render.status_text(r.status), r.age(now), Text(r.info, "bc.muted")]
+            for r in resources]
+    return render.table(["NAME", "KIND", "STATUS", "AGE", "INFO"], rows)
+
+
+def _member_counts(members: list[Resource]) -> str:
+    counts: dict[str, int] = {}
+    for r in members:
+        counts[r.kind.short] = counts.get(r.kind.short, 0) + 1
+    return " · ".join(f"{n} {short}" for short, n in counts.items())
+
+
+def _container_facts(c: Container) -> list[tuple[str, str | Text]]:
+    ports = ", ".join(f"{p.get('containerPort')}/{p.get('protocol', 'TCP')}" for p in c.spec.get("ports") or [])
+    facts: list[tuple[str, str | Text]] = [
+        ("pod", c.pod.name), ("image", c.image), ("status", render.status_text(c.status)),
+        ("restarts", str(c.restarts)), ("init", "yes" if c.init else "no"),
+    ]
+    if ports:
+        facts.append(("ports", ports))
+    facts.append(("env", f"{len(c.env)} variables (env shows them)"))
+    return facts
+
+
+def cmd_tree(session: Session, node: Node, args: dict[str, Any]) -> None:
+    depth = args["depth"]
+    session.out(render.tree(node.type_label, node.path, _branches(session, node, depth)))
+
+
+def _branches(session: Session, node: Node, depth: int) -> list[render.Branch]:
+    if depth <= 0:
+        return []
+
+    def label(child: Node) -> Text:
+        return _marked(session, child.path, _label(child))
+    if isinstance(node, GroupNode):
+        return [render.Branch(label(c), [] if isinstance(c, ClusterNode) else _branches(session, c, depth))
+                for c in node.children()]
+    if isinstance(node, ClusterNode):
+        return [render.Branch(label(c)) for c in node.children()]
+    return [render.Branch(label(c), _branches(session, c, depth - 1)) for c in node.children()]
+
+
+def _label(node: Node) -> Text:
+    if isinstance(node, ResourceNode):
+        r = node.resource
+        text = Text.assemble((r.name, "bc.key"), "  ", render.status_text(r.status))
+        if r.info:
+            text.append(f"  {r.info}", "bc.muted")
+        return text
+    if isinstance(node, ContainerNode):
+        return Text.assemble((node.segment, "bc.key"), "  ", render.status_text(node.container.status),
+                             (f"  {node.container.image}", "bc.muted"))
+    if isinstance(node, KindNode):
+        return Text.assemble((node.segment, "bc.value"), (f"  {node.kind.name}", "bc.muted"))
+    if isinstance(node, AppNode):
+        return Text.assemble((node.segment, "bc.key"), "  ", _health_summary(node.members()))
+    if isinstance(node, AppsNode):
+        return Text.assemble((node.segment, "bc.value"), ("  Applications", "bc.muted"))
+    style = "bc.namespace" if isinstance(node, NamespaceNode) else "bc.env"
+    return Text.assemble((node.segment, style), (f"  {node.type_label}", "bc.muted"))
+
+
+def cmd_view(session: Session, node: Node, args: dict[str, Any]) -> None:
+    views = session.views
+    if views is None:
+        raise ConfigError("No bcome/k8_hierarchy.yml in this project", hint="Define views there to use 'view'.")
+    if not args["name"]:
+        rows = [[Text(v.name, "bc.key"), Text(v.description, "bc.muted"),
+                 Text("default", "bc.highlight") if v.name == views.default_view else ""] for v in views.views]
+        session.out(render.title("views", node.path), render.table(["VIEW", "DESCRIPTION", ""], rows))
+        return
+    view = views.get(args["name"])
+    namespace = node.namespace_node
+    if namespace is None:
+        raise UsageError("Views render inside a namespace",
+                         hint=f"cd into a namespace first, or pass one: view {view.name} /env/namespace")
+    items = build_view(view, namespace.store)
+    session.out(render.tree(f"view {view.name}", namespace.path, [_view_branch(i) for i in items]))
+
+
+def _view_branch(item: ViewItem) -> render.Branch:
+    label = Text.assemble((item.label, "bc.muted"), " ", (item.name, "bc.key"))
+    if item.status is not None:
+        label.append_text(Text("  ").append_text(render.status_text(item.status)))
+    for name, value in item.decorators:
+        label.append(f"  {name}: {value}", "bc.muted")
+    return render.Branch(label, [_view_branch(c) for c in item.children])
+
+
+# --------------------------------------------------------------------------- inspect
+
+def _resource_for(node: Node) -> Resource:
+    if isinstance(node, ContainerNode):
+        return node.pod
+    assert isinstance(node, ResourceNode)
+    return node.resource
+
+
+def cmd_describe(session: Session, node: Node, args: dict[str, Any]) -> None:
+    r = _resource_for(node)
+    session.out_raw(_backend(node).text(["describe", r.kind.plural, r.name], namespace=_namespace(node)))
+
+
+def cmd_yaml(session: Session, node: Node, args: dict[str, Any]) -> None:
+    raw = node.container.spec if isinstance(node, ContainerNode) else _strip(_resource_for(node).raw)
+    session.out(_highlight_yaml(yaml.safe_dump(raw, sort_keys=False, default_flow_style=False)))
+
+
+_YAML_KEY = re.compile(r"^(\s*(?:- )?)([^:#\s][^:]*?):(\s|$)(.*)$")
+
+
+def _highlight_yaml(text: str) -> Text:
+    out = Text()
+    for line in text.rstrip().splitlines():
+        match = _YAML_KEY.match(line)
+        if match:
+            indent, key, sep, value = match.groups()
+            out.append(indent)
+            out.append(key, "bc.key")
+            out.append(":" + sep)
+            out.append(value, "bc.value")
+        else:
+            out.append(line, "bc.value")
+        out.append("\n")
+    return out
+
+
+def cmd_env(session: Session, node: Node, args: dict[str, Any]) -> None:
+    container = _pick_container(node, None)
+    if not container.env:
+        session.out(render.info("No environment variables declared."))
+        return
+    session.out(render.title(f"env {container.name}", node.path), Text(""), render.key_values(container.env))
+
+
+def _decoded(resource: Resource) -> dict[str, str | bytes]:
+    """A Secret's values: text where they are text, bytes where they are not."""
+    values: dict[str, str | bytes] = {}
+    for key, encoded in (resource.raw.get("data") or {}).items():
+        try:
+            data = base64.b64decode(str(encoded), validate=True)
+        except (binascii.Error, ValueError):
+            data = str(encoded).encode()
+        try:
+            values[str(key)] = data.decode("utf-8")
+        except UnicodeDecodeError:
+            values[str(key)] = data
+    return values
+
+
+def _shown(value: str | bytes) -> str:
+    """A decoded value as it is displayed: text as it is, anything else as its size."""
+    return value if isinstance(value, str) else f"<binary, {len(value)} bytes>"
+
+
+def _secret_keys(session: Session, node: Node, words: list[str]) -> list[str]:
+    """Completion for `decode -k`: the keys of the Secret the command is aimed at."""
+    target = session.resolve(words[0]) if words else node
+    return sorted(_decoded(target.resource)) if kinds("Secret")(target) else []  # type: ignore[attr-defined]
+
+
+def cmd_decode(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """Show a Secret's values decoded: all of them, or with -k one value alone (for piping)."""
+    assert isinstance(node, ResourceNode)
+    values = _decoded(node.resource)
+    key = args["key"]
+    if key is not None:
+        if key not in values:
+            raise NotFoundError(f"No key '{key}' in secret {node.resource.name}",
+                                hint=f"Keys: {', '.join(sorted(values)) or 'none'}")
+        value = values[key]
+        if isinstance(value, bytes):
+            raise UsageError(f"'{key}' is binary ({len(value)} bytes), so it isn't printed",
+                             hint=f"k get secret {node.resource.name} -o jsonpath='{{.data.{key}}}' | base64 -d")
+        session.out_raw(value)
+    elif args["output"]:
+        _emit(session, {k: _shown(v) for k, v in values.items()}, args["output"])
+    elif not values:
+        session.out(render.info("This secret has no data."))
+    else:
+        session.out(render.title("secret", node.path), Text(""),
+                    render.key_values([(k, Text(_shown(v))) for k, v in values.items()]))
+
+
+def cmd_events(session: Session, node: Node, args: dict[str, Any]) -> None:
+    backend = _backend(node)
+    every_namespace = isinstance(node, ClusterNode)
+    if every_namespace:
+        data = backend.get_json(["get", "events", "-A"])
+    elif isinstance(node, (ResourceNode, ContainerNode)):
+        r = _resource_for(node)
+        selector = f"involvedObject.name={r.name},involvedObject.kind={r.kind.name}"
+        data = backend.get_json(["get", "events", "--field-selector", selector], namespace=_namespace(node))
+    else:
+        data = backend.get_json(["get", "events"], namespace=_namespace(node))
+    items = [e for e in data.get("items") or [] if not args["warnings"] or e.get("type") == "Warning"]
+    if not items:
+        session.out(render.info("No events."))
+        return
+    items.sort(key=_event_time)
+    now = session.now()
+    rows = []
+    for e in items:
+        obj = e.get("involvedObject") or {}
+        row: list[str | Text] = [
+            Resource({"metadata": {"creationTimestamp": _event_time(e)}}).age(now),
+            Text(str(e.get("type", "")), "bc.warn" if e.get("type") == "Warning" else "bc.muted"),
+            Text(str(e.get("reason", "")), "bc.key"),
+            f"{str(obj.get('kind', '')).lower()}/{obj.get('name', '')}",
+            Text(str(e.get("message", "")).strip(), "bc.muted"),
+        ]
+        if every_namespace:
+            row.insert(0, Text(str((e.get("metadata") or {}).get("namespace", "")), "bc.namespace"))
+        rows.append(row)
+    headers = ["AGE", "TYPE", "REASON", "OBJECT", "MESSAGE"]
+    session.out(render.title("events", node.path),
+                render.table(["NAMESPACE", *headers] if every_namespace else headers, rows))
+
+
+def _event_time(event: dict[str, Any]) -> str:
+    return str(event.get("lastTimestamp") or event.get("eventTime") or
+               (event.get("metadata") or {}).get("creationTimestamp") or "")
+
+
+# --------------------------------------------------------------------------- interact
+
+DEFAULT_CONTAINER_ANNOTATION = "kubectl.kubernetes.io/default-container"
+
+
+def _default_container(r: Resource) -> str | None:
+    """The container `logs` means: the annotated default, else the only app (non-init) container."""
+    if r.kind.name == "Pod":
+        annotations, spec = r.annotations, r.spec
+    else:
+        template = r.spec.get("template") or {}
+        annotations = (template.get("metadata") or {}).get("annotations") or {}
+        spec = template.get("spec") or {}
+    if annotations.get(DEFAULT_CONTAINER_ANNOTATION):
+        return str(annotations[DEFAULT_CONTAINER_ANNOTATION])
+    names = [str(c.get("name")) for c in spec.get("containers") or []]
+    return names[0] if len(names) == 1 else None
+
+
+SINGLE_TAIL, SHARED_TAIL = 100, 10
+_KUBECTL_PREFIX = re.compile(r"^\[pod/[^/\]]+/([^\]]+)\] (.*)$")  # what `kubectl logs --prefix` puts before a line
+
+
+def _pods_of(node: Node) -> list[Resource]:
+    """The pods `logs` shows together at a namespace, an app or a pod list. Finished pods are left out."""
+    if isinstance(node, KindNode):
+        pods = node.resources()
+    elif isinstance(node, AppNode):
+        pods = [r for r in node.members() if r.kind.name == "Pod"]
+    else:
+        assert isinstance(node, NamespaceNode)
+        pods = [r for kind, items in node.store.present() if kind.name == "Pod" for r in items]
+    return sorted((p for p in pods if p.state.get("phase") != "Succeeded"), key=lambda p: p.name)
+
+
+def _log_sources(node: Node) -> list[tuple[Resource, str | None]]:
+    """The pods (and a fixed container, if any) that `logs` reads for one target."""
+    if isinstance(node, ContainerNode):
+        return [(node.pod, node.container.name)]
+    if has_pods(node):
+        return [(pod, None) for pod in _pods_of(node)]
+    assert isinstance(node, ResourceNode)
+    if node.resource.kind.name == "Pod":
+        return [(node.resource, None)]
+    pods: list[Resource] = []
+    for child in node.children():  # workloads and services select pods; a cronjob's jobs own them
+        if not isinstance(child, ResourceNode):
+            continue
+        if child.resource.kind.name == "Pod":
+            pods.append(child.resource)
+        else:
+            pods += [g.resource for g in child.children()
+                     if isinstance(g, ResourceNode) and g.resource.kind.name == "Pod"]
+    return [(pod, None) for pod in sorted(pods, key=lambda p: p.name)]
+
+
+def _logs_of_pods(session: Session, targets: list[Node], args: dict[str, Any], follow: bool) -> None:
+    """`logs` of several pods at once: a namespace, an app, a pod list, or a selection across environments.
+
+    One kubectl for each pod, batched by cluster; every line is shown with the pod it came from.
+    """
+    entries: list[tuple[Node, Resource, str | None]] = []
+    seen: set[tuple[str, str, str | None]] = set()
+    for target in targets:
+        for pod, fixed in _log_sources(target):
+            key = (target.namespace_node.path if target.namespace_node else target.path, pod.name, fixed)
+            if key not in seen:
+                seen.add(key)
+                entries.append((target, pod, fixed))
+    where = targets[0].path if len(targets) == 1 else "The selection"
+    if not entries:
+        raise NotFoundError(f"No running pods in {', '.join(t.path for t in targets)}")
+    if len(entries) > args["max_pods"]:
+        narrow = "Go to an app or a workload" if len(targets) == 1 else "Narrow the selection"
+        raise UsageError(f"{where} has {len(entries)} pods to show; logs streams {args['max_pods']} at most",
+                         hint=f"{narrow}, or raise the limit: logs --max-pods {len(entries)}")
+    clusters = list(dict.fromkeys(_cluster_path(t) for t, _, _ in entries))
+    entries.sort(key=lambda entry: clusters.index(_cluster_path(entry[0])))  # batched by cluster, order kept
+    namespaces = {_namespace_path(t) for t, _, _ in entries}
+    tail = str(args["tail"] if args["tail"] is not None else SHARED_TAIL)
+    labels: list[str] = []
+    groups: list[tuple[Node, list[list[str]], str | None]] = []
+    for cluster in clusters:
+        members = [e for e in entries if _cluster_path(e[0]) == cluster]
+        own = {_namespace_path(t) for t, _, _ in members}
+        shared = members[0][0].namespace_node.segment if len(own) == 1 and members[0][0].namespace_node else None
+        arg_lists = []
+        for target, pod, fixed in members:
+            container = fixed or args["container"] or (None if args["all_containers"] else _default_container(pod))
+            argv = ["logs", f"pod/{pod.name}", "--tail", tail]
+            argv += ["-c", container] if container else ["--all-containers", "--prefix"]
+            if follow and not container:
+                argv += ["--max-log-requests", "20"]
+            if args["previous"]:
+                argv.append("--previous")
+            if follow:
+                argv.append("-f")
+            if shared is None and target.namespace_node is not None:
+                argv += ["-n", target.namespace_node.segment]
+            arg_lists.append(argv)
+            label = pod.name
+            if len(namespaces) > 1 and target.namespace_node is not None:
+                label = f"{target.namespace_node.segment}/{label}"
+            if len(clusters) > 1:
+                label = f"{cluster.lstrip('/')}/{label}"
+            labels.append(label)
+        groups.append((members[0][0], arg_lists, shared))
+    width = max(len(label) for label in labels)
+
+    def show(index: int, line: str) -> None:
+        prefixed = _KUBECTL_PREFIX.match(line)
+        container, text = (prefixed.group(1), prefixed.group(2)) if prefixed else ("", line)
+        session.out_line(render.stream_line(index, labels[index].ljust(width), container, text))
+
+    failed = [code for code in session.run_streams(groups, show) if code != 0]
+    if failed:
+        session.last_exit = failed[0]
+        session.report(render.warning(f"logs failed for {len(failed)} of {len(entries)} pods"))
+
+
+def _cluster_path(node: Node) -> str:
+    cluster = node.cluster_node
+    return cluster.path if cluster else node.path
+
+
+def _namespace_path(node: Node) -> str:
+    namespace = node.namespace_node
+    return namespace.path if namespace else _cluster_path(node)
+
+
+def cmd_logs(session: Session, node: Node, args: dict[str, Any]) -> None:
+    follow = args["follow"] or (session.console.is_terminal and not args["no_follow"])
+    targets = session.targets or [node]
+    if len(targets) > 1 or has_pods(targets[0]):
+        _logs_of_pods(session, targets, args, follow)
+        return
+    node = targets[0]
+    r = _resource_for(node)
+    if isinstance(node, ContainerNode):
+        container: str | None = node.container.name
+    elif args["container"]:
+        container = args["container"]
+    elif args["all_containers"]:
+        container = None
+    else:
+        container = _default_container(r)
+    argv = ["logs", _target(r), "--tail", str(args["tail"] if args["tail"] is not None else SINGLE_TAIL)]
+    if container:
+        argv += ["-c", container]
+    else:
+        argv += ["--all-containers", "--prefix"]
+        if follow:
+            argv += ["--max-log-requests", "20"]  # kubectl refuses to follow more than 5 streams by default
+    if args["previous"]:
+        argv.append("--previous")
+    if follow:
+        argv.append("-f")
+    session.run_interactive(node, argv)
+
+
+def _pick_container(node: Node, name: str | None) -> Container:
+    if isinstance(node, ContainerNode):
+        return node.container
+    assert isinstance(node, ResourceNode)
+    pods = [node] if node.resource.kind.name == "Pod" else [c for c in node.children() if isinstance(c, ResourceNode)]
+    pods.sort(key=lambda p: p.resource.status.health != Health.OK)
+    ready = [p for p in pods if p.resource.status.health in (Health.OK, Health.WARN)]
+    if not ready:
+        raise NotFoundError(f"No running pod for {_target(node.resource)}")
+    containers = [c.container for c in ready[0].children() if isinstance(c, ContainerNode) and not c.container.init]
+    if name:
+        match = next((c for c in containers if c.name == name), None)
+        if match is None:
+            raise NotFoundError(f"No container '{name}' in pod {ready[0].segment}",
+                                hint=f"Containers: {', '.join(c.name for c in containers)}")
+        return match
+    if not containers:
+        raise NotFoundError(f"Pod {ready[0].segment} has no containers")
+    return next((c for c in containers if c.status.health == Health.OK), containers[0])
+
+
+def cmd_shell(session: Session, node: Node, args: dict[str, Any]) -> None:
+    c = _pick_container(node, args["container"])
+    session.run_interactive(node, ["exec", "-it", c.pod.name, "-c", c.name, "--", *shlex.split(args["command"])])
+
+
+def cmd_exec(session: Session, node: Node, args: dict[str, Any]) -> None:
+    c = _pick_container(node, args["container"])
+    session.run_interactive(node, ["exec", "-i", c.pod.name, "-c", c.name, "--", *args["command"]])
+
+
+def _tunnel_prepare(args: dict[str, Any]) -> dict[str, Any]:
+    if args["ports"] is None and args["path"] and _PORTS_RE.match(args["path"]):
+        return {**args, "path": None, "ports": args["path"]}
+    return args
+
+
+def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
+    r = _resource_for(node)
+    ports = args["ports"] or _default_port(r)
+    if not _PORTS_RE.match(ports):
+        raise UsageError("PORTS must look like 8080 or 9000:8080 (local:remote)")
+    if ":" not in ports:
+        ports = f"{ports}:{ports}"
+    local, remote = ports.split(":")
+    session.out(render.info(f"Forwarding localhost:{local} → {_target(r)}:{remote}   Ctrl-C to stop"))
+    session.run_interactive(node, ["port-forward", _target(r), ports])
+
+
+def _default_port(r: Resource) -> str:
+    if r.kind.name == "Service":
+        ports = r.spec.get("ports") or []
+        if ports:
+            return str(ports[0].get("port"))
+    spec = r.spec if r.kind.name == "Pod" else (r.spec.get("template") or {}).get("spec") or {}
+    for container in spec.get("containers") or []:
+        for port in container.get("ports") or []:
+            return str(port.get("containerPort"))
+    raise UsageError(f"No port known for {_target(r)}", hint="Pass PORTS, e.g. tunnel 9000:8080")
+
+
+def _tool_command(tool: Tool) -> Callable[[Session, Node, dict[str, Any]], None]:
+    """The handler for `k` or `helm`: with arguments one command line for the tool, without them its shell."""
+    def handler(session: Session, node: Node, args: dict[str, Any]) -> None:
+        if args["args"]:
+            run_tool(session, node, tool, args["args"])
+        else:
+            run_tool_shell(session, tool)
+    return handler
+
+
+def _tool_many(args: dict[str, Any]) -> str:
+    """`k` and `helm`: one command per selected namespace; their shells need one place."""
+    return "each" if args["args"] else "one"
+
+
+cmd_k = _tool_command(KUBECTL)
+cmd_helm = _tool_command(HELM)
+
+
+def cmd_login(session: Session, node: Node, args: dict[str, Any]) -> None:
+    if _backend(node).login() == 0:
+        session.out(render.success("Logged in."))
+
+
+# --------------------------------------------------------------------------- change
+
+def cmd_restart(session: Session, node: Node, args: dict[str, Any]) -> None:
+    assert isinstance(node, ResourceNode)
+    session.run_interactive(node, ["rollout", "restart", _target(node.resource)])
+
+
+def cmd_scale(session: Session, node: Node, args: dict[str, Any]) -> None:
+    assert isinstance(node, ResourceNode)
+    session.run_interactive(node, ["scale", _target(node.resource), "--replicas", str(args["replicas"])])
+
+
+def cmd_trigger(session: Session, node: Node, args: dict[str, Any]) -> None:
+    assert isinstance(node, ResourceNode)
+    suffix = f"-manual-{session.now():%Y%m%d%H%M%S}"
+    job = node.resource.name[: 63 - len(suffix)] + suffix
+    session.run_interactive(node, ["create", "job", "--from", f"cronjob/{node.resource.name}", job])
+
+
+# --------------------------------------------------------------------------- session
+
+def cmd_reload(session: Session, node: Node, args: dict[str, Any]) -> None:
+    node.reload()
+    session.revalidate(strict=True)
+    session.out(render.success("Reloaded."))
+
+
+def cmd_help(session: Session, node: Node, args: dict[str, Any]) -> None:
+    name = args["command"]
+    if name:
+        command = session.table.get(name, session.cwd)
+        if command is None:
+            raise UsageError(f"Unknown command '{name}'", hint="Type help to list commands.")
+        session.out(*_command_help(session, command))
+        return
+    lines: list[RenderableType] = []
+    available = session.table.for_node(session.cwd)
+    extra = sorted({c.group for c in available} - set(GROUPS))
+    for group in (*GROUPS, *extra):
+        commands = [c for c in available if c.group == group]
+        if not commands:
+            continue
+        lines.append(Text(f"\n    {group.upper()}", "bc.group"))
+        lines.append(render.key_values([(c.name, Text(c.summary, "bc.muted")) for c in commands]))
+    if session.selection:
+        lines.append(Text(f"\n    A selection is set (workon: {', '.join(session.selection)}). Inspect, interact "
+                          "and change commands given no path act on it; help COMMAND says how.", "bc.highlight"))
+    lines.append(Text("\n    help COMMAND or COMMAND --help for details · Tab completes commands and paths"
+                      " · Ctrl-D exits\n", "bc.muted"))
+    session.out(Group(*lines))
+
+
+def _command_help(session: Session, command: Command) -> list[RenderableType]:
+    out: list[RenderableType] = [
+        Text.assemble("\n    ", ("usage: ", "bc.instruct"), (session.table.usage(command), "bc.command")),
+        Text(f"    {command.summary}", "bc.info"),
+        Text.assemble("    ", ("where: ", "bc.instruct"), (command.where, "bc.muted")),
+    ]
+    if command.selection_text:
+        out.append(Text.assemble("    ", ("with a selection: ", "bc.instruct"), (command.selection_text, "bc.muted")))
+    details = session.table.details(command)
+    own = {key for p in command.options for key in (p.long, p.short) if key}
+    if not command.verbatim and not own & {"-h", "--help"}:
+        details.append(("-h, --help", "Explain this command"))
+    if details:
+        out += [Text(""), render.key_values([(left, Text(text, "bc.muted")) for left, text in details])]
+    if command.aliases:
+        out.append(Text(f"\n    aliases: {', '.join(command.aliases)}", "bc.muted"))
+    if command.writes:
+        out.append(Text("\n    Asks for confirmation in protected environments.", "bc.warning"))
+    if command.note:
+        out.append(Text(f"\n    {command.note}", "bc.warning"))
+    out.append(Text(""))
+    return out
+
+
+def cmd_workon(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """Set, extend, shrink, clear or show the selection that commands with no path act on."""
+    paths: list[str] = args["paths"]
+    chosen = [flag for flag in ("add", "drop", "clear") if args[flag]]
+    if len(chosen) > 1:
+        raise UsageError("Use one of --add, --drop and --clear, not several")
+    stray = [p for p in paths if p.startswith("-")]
+    if stray:
+        raise UsageError(f"unrecognized arguments: {' '.join(stray)}", hint="Options go before the paths.")
+    if args["clear"]:
+        if paths:
+            raise UsageError("--clear takes no PATHS")
+        session.selection, session.selection_count = [], 0
+        session.out(render.success("Nothing selected."))
+        return
+    if chosen and not paths:
+        raise UsageError(f"--{chosen[0]} needs PATHS")
+    patterns = [absolute(session.cwd.path, p) for p in paths]
+    if args["drop"]:
+        missing = [p for p in patterns if p not in session.selection]
+        if missing:
+            raise NotFoundError(f"{missing[0]} is not in the selection",
+                                hint=f"Selected: {', '.join(session.selection) or 'nothing'}")
+        session.selection = [p for p in session.selection if p not in patterns]
+    elif patterns:
+        for pattern in patterns:
+            found, problems = resolve_many(session.root, [pattern])
+            if not found:
+                if problems:
+                    raise problems[0][1]
+                raise NotFoundError(f"Nothing matches {pattern}",
+                                    hint="Check the path with ls or Tab; * matches within one segment.")
+        kept = session.selection if args["add"] else []
+        session.selection = kept + [p for p in dict.fromkeys(patterns) if p not in kept]
+    _show_selection(session)
+
+
+def _show_selection(session: Session) -> None:
+    if not session.selection:
+        session.selection_count = 0
+        session.out(render.info("Nothing selected. workon PATH... selects paths; commands given no path then "
+                                "act on them."))
+        return
+    rows: list[list[str | Text]] = []
+    total: dict[str, Node] = {}
+    for pattern in session.selection:
+        nodes, problems = resolve_many(session.root, [pattern])
+        for where, exc in problems:
+            session.report(render.error(type(exc)(f"{where}: {exc.message}", hint=exc.hint)))
+        if not nodes:
+            rows.append([Text(pattern, "bc.highlight"), Text("matches nothing now", "bc.warn"), "", ""])
+        for index, found in enumerate(nodes):
+            total.setdefault(found.path, found)
+            status = render.status_text(found.resource.status) if isinstance(found, ResourceNode) else Text("")
+            rows.append([Text(pattern if index == 0 else "", "bc.highlight"), Text(found.path, "bc.key"),
+                         found.type_label, status])
+    session.selection_count = len(total)
+    session.out(render.title(f"workon · {len(total)} selected", session.cwd.path),
+                render.table(["SELECTED", "MATCHES", "TYPE", "STATUS"], rows))
+
+
+def cmd_exit(session: Session, node: Node, args: dict[str, Any]) -> None:
+    raise ExitRequested
+
+
+def build_table() -> CommandTable:
+    t = CommandTable()
+    loggable = either(is_container, kinds("Pod", *WORKLOADS, "Job"), has_pods)
+    shellable = either(is_container, kinds("Pod", *WORKLOADS))
+    specs = [
+        Command("ls", "List what is here, with health", "Navigate", cmd_ls, (PATH, OUTPUT), many="ignore"),
+        Command("cd", "Move to a path (.. up, - back, / root)", "Navigate", cmd_cd,
+                (Param("target", "Path to move to", positional=True, optional=True, completes="path"),), many="ignore"),
+        Command("go", "Jump to anything by part of its name", "Navigate", cmd_go,
+                (Param("term", "Part of a name, or of a path", positional=True),), many="ignore"),
+        Command("tree", "Draw everything below a path", "Navigate", cmd_tree,
+                (PATH, Param("depth", "Levels to draw", type=int, default=3)), many="ignore"),
+        Command("view", "List views, or draw one from k8_hierarchy.yml", "Navigate", cmd_view,
+                (Param("name", "View name", positional=True, optional=True, completes="view"), PATH),
+                where="anywhere; drawing needs a namespace", per="namespace",
+                many=lambda args: "each" if args["name"] else "ignore",
+                selection_note="with a view name, draws it for each selected namespace"),
+        Command("describe", "kubectl describe", "Inspect", cmd_describe, (PATH,),
+                applies=either(is_resource, is_container), where="a resource or container"),
+        Command("yaml", "Show the resource as YAML", "Inspect", cmd_yaml, (PATH,),
+                applies=either(is_resource, is_container), where="a resource or container"),
+        Command("env", "Show a container's environment", "Inspect", cmd_env, (PATH,),
+                applies=either(is_container, kinds("Pod")), where="a pod or container"),
+        Command("decode", "Show a Secret's values decoded from base64", "Inspect", cmd_decode,
+                (PATH, Param("key", "Print only this key's value", short="-k", completes=_secret_keys), OUTPUT),
+                aliases=("read",), applies=kinds("Secret"), where="a secret"),
+        Command("events", "Recent events, oldest first", "Inspect", cmd_events,
+                (PATH, Param("warnings", "Warnings only", flag=True, short="-w")),
+                applies=lambda n: in_cluster(n) and not isinstance(n, KindNode),
+                where="a cluster, namespace, app, resource or container"),
+        Command("logs", "Logs of a pod, or of every pod in a namespace or app: recent lines, then new ones",
+                "Interact", cmd_logs, (
+            PATH, Param("follow", "Keep streaming new lines (the default at a terminal)", flag=True, short="-f"),
+            Param("no_follow", "Print the last lines and stop", flag=True),
+            Param("tail", f"Lines of history (default: {SINGLE_TAIL}, or {SHARED_TAIL} for each pod when several "
+                          "are shown)", type=int), CONTAINER,
+            Param("all_containers", "Every container, including sidecars and init containers", flag=True,
+                  short="-a"),
+            Param("previous", "Logs of the previous (crashed) container", flag=True, short="-p"),
+            Param("max_pods", "Most pods to show at once on a namespace, an app or a pod list", type=int, default=20),
+        ), applies=loggable, where="a pod, container, workload or job; or a namespace, app or pod list",
+            many="together"),
+        Command("shell", "Open a shell in a container", "Interact", cmd_shell, (
+            PATH, CONTAINER, Param("command", "Shell to run", default="/bin/sh"),
+        ), applies=shellable, where="a pod, container or workload", many="one"),
+        Command("exec", "Run a command in a container", "Interact", cmd_exec, (
+            PATH, CONTAINER, Param("command", "Command and arguments (after --)", positional=True, rest=True),
+        ), applies=shellable, where="a pod, container or workload"),
+        Command("tunnel", "Port-forward to localhost", "Interact", cmd_tunnel, (
+            PATH, Param("ports", "LOCAL:REMOTE or PORT", positional=True, optional=True),
+        ), applies=either(is_container, kinds("Pod", "Service", "Deployment", "StatefulSet")),
+            prepare=_tunnel_prepare, where="a pod, container, service, deployment or statefulset", many="one"),
+        Command("k", "Open a kubectl shell for this cluster and namespace, or run one kubectl command",
+                "Interact", cmd_k,
+                (Param("args", "A kubectl command, passed on as typed; leave out to open the kubectl shell",
+                       positional=True, rest=True, optional=True),),
+                aliases=("kubectl",), applies=in_cluster, verbatim=True, where="inside a cluster",
+                many=_tool_many, per="namespace", changes=lambda args: KUBECTL.changes(args["args"]),
+                selection_note="with a kubectl command, runs it once for each selected namespace; "
+                               "the kubectl shell is refused",
+                note="A command that changes the cluster asks for confirmation in protected environments."),
+        Command("helm", "Open a Helm shell for this cluster and namespace, or run one helm command",
+                "Interact", cmd_helm,
+                (Param("args", "A helm command, passed on as typed; leave out to open the Helm shell",
+                       positional=True, rest=True, optional=True),),
+                applies=in_cluster, verbatim=True, where="inside a cluster",
+                many=_tool_many, per="namespace", changes=lambda args: HELM.changes(args["args"]),
+                selection_note="with a helm command, runs it once for each selected namespace; "
+                               "the Helm shell is refused",
+                note="A command that changes the cluster asks for confirmation in protected environments."),
+        Command("restart", "Rolling restart", "Change", cmd_restart, (PATH,), applies=kinds(*WORKLOADS), writes=True,
+                where="a deployment, statefulset or daemonset"),
+        Command("scale", "Set the replica count", "Change", cmd_scale, (
+            PATH, Param("replicas", "Replica count", positional=True, type=non_negative),
+        ), applies=kinds("Deployment", "StatefulSet"), writes=True, where="a deployment or statefulset"),
+        Command("trigger", "Run a CronJob now", "Change", cmd_trigger, (PATH,), applies=kinds("CronJob"),
+                writes=True, where="a cronjob"),
+        Command("reload", "Fetch fresh data from the cluster", "Session", cmd_reload, (PATH,), many="ignore"),
+        Command("login", "aws sso login for this environment", "Session", cmd_login, applies=in_cluster,
+                where="inside a cluster", per="cluster",
+                selection_note="logs in once for each selected environment"),
+        Command("help", "List commands, or explain one", "Session", cmd_help,
+                (Param("command", "Command name", positional=True, optional=True, completes="command"),), many="ignore"),
+        Command("workon", "Select paths for commands given no path to act on", "Navigate", cmd_workon, (
+            Param("paths", "Paths or patterns: relative or absolute, * matches within one segment",
+                  positional=True, rest=True, optional=True, completes="path"),
+            Param("add", "Add to the selection instead of replacing it", flag=True),
+            Param("drop", "Remove these patterns from the selection", flag=True),
+            Param("clear", "Select nothing", flag=True),
+        ), many="ignore"),
+        Command("exit", "Leave bcome", "Session", cmd_exit, aliases=("quit",), many="ignore"),
+    ]
+    for spec in specs:
+        t.register(spec)
+    return t
