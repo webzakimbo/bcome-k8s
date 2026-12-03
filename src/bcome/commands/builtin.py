@@ -386,29 +386,41 @@ def _container_facts(c: Container) -> list[tuple[str, str | Text]]:
 
 def cmd_tree(session: Session, node: Node, args: dict[str, Any]) -> None:
     """Draw what is below a place, level by level. A namespace is drawn as one hierarchy, not every way in."""
-    depth = args["depth"]
+    depth, view = args["depth"], args["view"]
+    if view is not None:
+        views = session.views
+        if views is None:
+            raise NotFoundError("No views: there is no bcome/k8_hierarchy.yml in this project",
+                                hint="See the Views page of the guide (bcome guide).")
+        if view not in views.names:
+            raise NotFoundError(f"No view '{view}'", hint=f"Views: {', '.join(views.names)}")
+        if not isinstance(node, (GroupNode, ClusterNode, NamespaceNode)):
+            raise UsageError("--view applies at a namespace, a cluster or above",
+                             hint=f"To draw a view here, go to its namespace: tree --view {view}, or tree view/{view}")
     failures = _prefetch(session, node, depth)
-    title = f"namespace · {_shape_name(node)}" if isinstance(node, NamespaceNode) else node.type_label
-    session.out(render.tree(title, node.path, _branches(session, node, depth, failures)))
+    title = f"namespace · {_shape_name(node, view)}" if isinstance(node, NamespaceNode) else node.type_label
+    session.out(render.tree(title, node.path, _branches(session, node, depth, failures, view)))
 
 
 TREE_WORKERS = 8  # namespaces and clusters loaded at the same time by `tree`
 
 
-def _shape_name(namespace: NamespaceNode) -> str:
+def _shape_name(namespace: NamespaceNode, view: str | None = None) -> str:
     views = namespace.root.project.views
-    return f"view {views.default_view}" if views is not None and views.default_view else "workloads"
+    chosen = view or (views.default_view if views is not None else None)
+    return f"view {chosen}" if chosen else "workloads"
 
 
-def _namespace_shape(namespace: NamespaceNode) -> list[Node]:
+def _namespace_shape(namespace: NamespaceNode, view: str | None = None) -> list[Node]:
     """The one hierarchy `tree` draws for a namespace: the project's default view, or the built-in workloads.
 
     Workloads: deployments, statefulsets and daemonsets (with their pods), cronjobs (with their jobs), jobs no
     cronjob owns, and pods that none of these covers. Each object is drawn once, at its real path.
     """
     views = namespace.root.project.views
-    if views is not None and views.default_view:
-        return ViewNode(views.get(views.default_view), ViewsNode(namespace)).children()
+    chosen = view or (views.default_view if views is not None else None)
+    if views is not None and chosen:
+        return ViewNode(views.get(chosen), ViewsNode(namespace)).children()
 
     def of(token: str) -> list[Node]:
         kind = namespace.child(token)
@@ -424,8 +436,8 @@ def _namespace_shape(namespace: NamespaceNode) -> list[Node]:
     return workloads + cronjobs + jobs + pods
 
 
-def _tree_children(node: Node) -> list[Node]:
-    return _namespace_shape(node) if isinstance(node, NamespaceNode) else node.children()
+def _tree_children(node: Node, view: str | None = None) -> list[Node]:
+    return _namespace_shape(node, view) if isinstance(node, NamespaceNode) else node.children()
 
 
 def _prefetch(session: Session, node: Node, depth: int) -> dict[str, BcomeError]:
@@ -471,13 +483,14 @@ def _busy(session: Session, label: str):  # noqa: ANN202
     return render.busy(session.err)(label) if session.err.is_terminal else nullcontext()
 
 
-def _branches(session: Session, node: Node, depth: int, failures: dict[str, BcomeError]) -> list[render.Branch]:
+def _branches(session: Session, node: Node, depth: int, failures: dict[str, BcomeError],
+              view: str | None = None) -> list[render.Branch]:
     if depth <= 0:
         return []
     failed = failures.get(node.path)
     if failed is None:
         try:
-            children = _tree_children(node)
+            children = _tree_children(node, view)
         except BcomeError as exc:
             failed = exc
     if failed is not None:
@@ -486,7 +499,7 @@ def _branches(session: Session, node: Node, depth: int, failures: dict[str, Bcom
     for child in children:
         label = _marked(session, child.path, _label(child, with_kind=isinstance(node, NamespaceNode)))
         below = depth if isinstance(child, CollectionNode) else depth - 1
-        branches.append(render.Branch(label, _branches(session, child, below, failures)))
+        branches.append(render.Branch(label, _branches(session, child, below, failures, view)))
     return branches
 
 
@@ -911,6 +924,11 @@ def _tool_command(tool: Tool) -> Callable[[Session, Node, dict[str, Any]], None]
     return handler
 
 
+def _view_names(session: Session, node: Node) -> list[str]:
+    """Completion for `tree --view`: the views in k8_hierarchy.yml."""
+    return session.views.names if session.views is not None else []
+
+
 def _tool_many(args: dict[str, Any]) -> str:
     """`k` and `helm`: one command per selected namespace; their shells need one place."""
     return "each" if args["args"] else "one"
@@ -1077,7 +1095,10 @@ def build_table() -> CommandTable:
         Command("go", "Jump to anything by part of its name", "Navigate", cmd_go,
                 (Param("term", "Part of a name, or of a path", positional=True),), many="ignore"),
         Command("tree", "Draw what is below a path; a namespace as one hierarchy (its default view, or workloads)",
-                "Navigate", cmd_tree, (PATH, Param("depth", "Levels to draw", type=int, default=3)), many="ignore"),
+                "Navigate", cmd_tree, (
+                    PATH, Param("depth", "Levels to draw", type=int, default=3),
+                    Param("view", "Draw each namespace with this view instead of the default", completes=_view_names),
+                ), many="ignore"),
         Command("describe", "kubectl describe", "Inspect", cmd_describe, (PATH,),
                 applies=either(is_resource, is_container), where="a resource or container"),
         Command("yaml", "Show the resource as YAML", "Inspect", cmd_yaml, (PATH,),

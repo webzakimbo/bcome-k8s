@@ -108,7 +108,7 @@ It searches environments, the namespaces of the cluster you are in, and the cont
 
 ## Drawing what is below: `tree`
 
-`tree` draws a place and what is below it, three levels deep unless you pass `--depth`. A namespace has many ways in (`app`, every kind, `view`), so `tree` draws one hierarchy for it rather than all of them: the project's `default_view`, or else its workloads with their pods and containers, cronjobs with their jobs, and anything nothing else owns. Every row is a path you can go to. From `/` or a cluster, `tree` goes down through every environment and namespace, loading them in parallel; `namespaces:` in `networks.yml` limits which namespaces an environment has.
+`tree` draws a place and what is below it, three levels deep unless you pass `--depth`. A namespace has many ways in (`app`, every kind, `view`), so `tree` draws one hierarchy for it rather than all of them: the project's `default_view`, or else its workloads with their pods and containers, cronjobs with their jobs, and anything nothing else owns. `tree --view NAME` uses another view for that drawing, for one namespace or, from a cluster or `/`, for every namespace. Every row is a path you can go to. From `/` or a cluster, `tree` goes down through every environment and namespace, loading them in parallel; `namespaces:` in `networks.yml` limits which namespaces an environment has.
 
 ## Working on several places at once
 

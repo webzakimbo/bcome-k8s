@@ -6,12 +6,13 @@ Releases are git tags (`vX.Y.Z`). Pin one with:
 pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 ```
 
-## Unreleased
+## 0.3.0
 
-**Changed**
+**Changed** (the `view` command is removed: see below)
 
 - Views are now places: every namespace has `view/NAME/...`, whose items you can `cd` to, select with `workon`, and run commands on (`logs` on a port or rule follows every pod below it). The `view` command is removed: use `ls view` to list views and `tree view/NAME` to draw one.
 - `tree` at a namespace draws one hierarchy instead of every way in: the project's `default_view`, or the namespace's workloads, so each object appears once.
+- `tree --view NAME` draws a namespace with another view, or every namespace with it when run from a cluster or `/`.
 - `tree` now goes down from `/` and from a cluster through every environment and namespace, as `--depth` says, loading them in parallel. An environment that can't be read is marked `✗` and the rest is drawn.
 
 ## 0.2.1

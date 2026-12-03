@@ -17,7 +17,7 @@ prod store [4 selected] ❯ describe
 - **Containers** below a pod are containers: `logs`, `shell` and `exec` work on them.
 - **Abstract items** (a port, a rule, a path) have no object of their own. `ls` lists what is below them, `logs` follows every pod below them, and commands that need one object say they don't apply.
 - **Names:** items are named after their object, or the `name` in their data. Items without a name are numbered by their label: `rule-1`, `path-2`.
-- **`tree`** at a namespace draws the view named by `default_view`. Without one (or without a views file) it draws the namespace's workloads.
+- **`tree`** at a namespace draws the view named by `default_view`. Without one (or without a views file) it draws the namespace's workloads. `tree --view NAME` draws another view instead, for one namespace or, from a cluster or `/`, for each of them: `tree /prod --view certs`.
 - **Freshness:** a view is built from the namespace's cached data, so it changes when the namespace is reloaded.
 
 ## A view file

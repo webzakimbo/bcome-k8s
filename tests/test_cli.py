@@ -93,7 +93,7 @@ class TestCli:
 
     def test_version(self, stdout: io.StringIO) -> None:
         assert cli.main(["--version"]) == 0
-        assert "0.2.1" in stdout.getvalue()
+        assert "0.3.0" in stdout.getvalue()
 
     def test_help(self, stdout: io.StringIO) -> None:
         assert cli.main(["--help"]) == 0

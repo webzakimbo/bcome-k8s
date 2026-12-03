@@ -123,7 +123,7 @@ Every place has exactly one path. Nodes are built lazily and cached.
 
 ## `tree` (`commands/builtin.py` `cmd_tree`)
 
-- **One hierarchy per namespace:** `_namespace_shape` returns the `default_view`'s items, or the built-in workloads (deploy, sts, ds; cj; jobs no cronjob owns; pods nothing covers). Every other node draws its `children()`.
+- **One hierarchy per namespace:** `_namespace_shape` returns the items of `--view`, else of `default_view`, or the built-in workloads (deploy, sts, ds; cj; jobs no cronjob owns; pods nothing covers). Every other node draws its `children()`.
 - **Depth** counts levels below the starting place; environments use a level, collections don't.
 - **Loading:** `_prefetch` first loads every reached cluster's namespace list, then every reached namespace's bulk resources, each in a thread pool (`TREE_WORKERS`), with one spinner. Failures are kept by path and drawn as a `✗` row, so one unreachable environment doesn't stop the rest.
 

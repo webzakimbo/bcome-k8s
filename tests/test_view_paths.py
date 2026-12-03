@@ -164,3 +164,33 @@ class TestTreeRecurses:
         out = buf.getvalue()
         assert "deploy checkout" in out and "✗ token expired" in out
         assert session.last_exit == 0
+
+
+class TestTreeWithAView:
+    def test_a_namespace_drawn_with_another_view(self, hv: Harness) -> None:
+        out = hv.run("tree /dev/shop --view workloads")
+        assert "view workloads" in out.splitlines()[0]
+        assert "deployment checkout" in out and "service checkout" not in out
+
+    def test_from_a_cluster_every_namespace_uses_it(self, hv: Harness) -> None:
+        out = hv.run("tree /dev --view workloads --depth 2")
+        assert "deployment checkout" in out and "service checkout" not in out
+
+    def test_an_unknown_view(self, hv: Harness) -> None:
+        out = hv.run("tree /dev/shop --view nope")
+        assert "No view 'nope'" in out and "services" in out
+
+    def test_without_a_views_file(self, h: Harness) -> None:
+        assert "No views: there is no bcome/k8_hierarchy.yml" in h.run("tree /dev/shop --view workloads")
+
+    def test_below_a_namespace_it_has_nothing_to_change(self, hv: Harness) -> None:
+        out = hv.run("tree /dev/shop/deploy/checkout --view workloads")
+        assert "--view applies at a namespace, a cluster or above" in out
+
+    def test_view_names_complete(self, hv: Harness) -> None:
+        from prompt_toolkit.completion import CompleteEvent
+        from prompt_toolkit.document import Document
+
+        from bcome.shell import BcomeCompleter
+        found = [c.text for c in BcomeCompleter(hv.session).get_completions(Document("tree --view se"), CompleteEvent())]
+        assert found == ["services"]
