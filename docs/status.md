@@ -4,8 +4,8 @@ Last updated: 3 December 2026. Update this file whenever a piece of work starts,
 
 ## Where things stand
 
-- **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published.
-- **Tests:** 771 pass, coverage 96.8% (gate: 85%).
+- **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
+- **Tests:** 794 pass, coverage 96.2% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 
@@ -21,6 +21,7 @@ Last updated: 3 December 2026. Update this file whenever a piece of work starts,
 | Shells, logs and polish (2 December) | `helm` and the Helm shell (D24); `logs` on a namespace, app or pod list, every pod at once (D25); `decode` for Secrets; errors and warnings on stderr (D23); `--help` / `-h` on every command (D28); a spinner while waiting (D27); the cache dropped after a change (D26); completion of option values, with descriptions in the menu; history files private; a `klass` key in `k8_hierarchy.yml` is accepted and ignored. `FakeBackend` gained `piped_calls`, `helm_calls`, `stream_calls` and `stream_lines`
 | workon (3 December) | `workon` selects path patterns, across namespaces and environments; commands given no path act on them as each declares (`many`, `per`), plugins included; `cd` stays inside the selection (D31). Also covers running one command in several containers (`exec` on a selection). Not yet run on a real cluster: worth checking `logs` across two clusters at once, and confirmation order on a real protected environment |
 | Views as paths (3 December) | `view/NAME/...` in every namespace: items you can `cd` to, select and run commands on; the `view` command is gone. `tree` draws one hierarchy per namespace (`default_view`, else workloads) and recurses from `/` and clusters, loading in parallel (D34). Not yet run on a real cluster: worth timing `tree /` on a large estate |
+| Own terms (3 December, v0.3.1) | Code, tests and docs no longer name the tools bcome descends from; compatibility (`bcome-eks.yml`, `klass`, `orchestration/` ignored) is described by what it does, and file and package names are unchanged (D35). History and tags rewritten to match |
 
 ### Verified against a real cluster (dev)
 
@@ -46,6 +47,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 | From the UX review | Not done: `-o json` beyond `ls` (`events`, `env`, `view`); `events -w` means warnings where kubectl's `-w` means watch; global options only work before the path (`bcome dev ls --debug` fails); keys are pure white, which would vanish on a light terminal; no completion script for the user's own shell; kubectl failures on the terminal get no hint (an expired session during `logs` shows kubectl's raw error) |
 | A stalled rollout reads as healthy | Deployment status compares ready with desired replicas and ignores rollout conditions (`k8s/model.py`), so a rollout stuck with the old replicas still serving shows green. Found by the 3 December research |
 | From the SRE workflow research (3 December) | Four gaps that fit the tool's premise and that kubectl, k9s and stern don't already close: working across environments (compare, verify a version everywhere, ordered changes; plugins can't attach above a cluster); getting from a Kubernetes object to the AWS resource behind it; status, relations and navigation for custom and cluster-scoped kinds, which plugins can't add; and a record, a preview, hooks and composition around commands. The report and its notes are in `reports/` and `research_notes/`. Not yet decided what to build |
+| GitHub cache of rewritten history | GitHub still serves the commits from before the 3 December rewrites by their IDs. Ask GitHub Support to purge cached views and unreachable commits for `webzakimbo/bcome-k8s`. Done by the user, not the agent |
 | Phase 3 | Read the cluster with an in-process client (token via boto3/STS), removing the ~0.5–1 s token delay per call. Add `bcome ctx` to hand bcome's context to other tools. Optional: a Textual full-screen browse mode, cross-environment comparisons |
 
 ## Next step when resuming
