@@ -15,7 +15,17 @@ from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig
 from bcome.errors import Aborted, BcomeError, KubectlError, NotFoundError, UsageError
 from bcome.findings import findings_for
-from bcome.k8s.model import Container, Health, Resource, Status, format_age, resolve_kind, short_image
+from bcome.k8s.model import (
+    Container,
+    Health,
+    Resource,
+    Status,
+    containers_of,
+    format_age,
+    parse_time,
+    resolve_kind,
+    short_image,
+)
 from bcome.selection import absolute, covers, resolve_many
 from bcome.session import ExitRequested, Session
 from bcome.toolshell import HELM, KUBECTL, Tool, run_tool, run_tool_shell
@@ -755,6 +765,139 @@ def cmd_status(session: Session, node: Node, args: dict[str, Any]) -> None:
                 render.info(f"    {len(found)} problem{'s' if len(found) != 1 else ''} in {namespaces}"))
 
 
+EXPLAIN_LOG_LINES = 20
+EXPLAIN_EVENTS = 10
+_REVISION = "deployment.kubernetes.io/revision"
+
+
+def _explain_data(session: Session, node: Node, logs: bool = True) -> dict[str, Any]:
+    """Everything about one thing that would take four or five commands to gather (D45). `logs=False`
+    leaves out log lines, for callers that mustn't see them (an agent, with sensitive data off)."""
+    only = node.container.name if isinstance(node, ContainerNode) else None
+    target = node.parent if isinstance(node, ContainerNode) and node.parent else node
+    r = _resource_for(node)
+    pods = sorted({p.name: p for p, _ in _log_sources(target)}.values(), key=lambda p: p.name) \
+        if r.kind.name != "Pod" else [r]
+    unavailable: list[str] = []
+    containers = []
+    for pod in pods:
+        for c in containers_of(pod):
+            if only and c.name != only:
+                continue
+            last = (c.state_data.get("lastState") or {}).get("terminated") or {}
+            containers.append({
+                "pod": pod.name, "container": c.name, "init": c.init, "image": short_image(c.image),
+                "state": c.status.text, "health": c.status.health.value, "reason": c.status.reason,
+                "restarts": c.restarts,
+                "last_exit": {"reason": last.get("reason", ""), "code": last.get("exitCode"),
+                              "finished": last.get("finishedAt")} if last else None,
+            })
+    names = {r.name} | {p.name for p in pods}
+    events: list[dict[str, Any]] = []
+    namespace = target.namespace_node
+    if namespace is not None:
+        try:
+            events = [e for e in _event_records(namespace, False) if e["object"].split("/", 1)[-1] in names]
+        except BcomeError:
+            unavailable.append("events")
+    lines = []
+    if logs:
+        for c in containers:
+            if c["health"] != "bad" and not (c["restarts"] and c["health"] != "ok"):
+                continue
+            argv = ["logs", f"pod/{c['pod']}", "-c", c["container"], "--tail", str(EXPLAIN_LOG_LINES)]
+            previous = c["restarts"] > 0
+            try:
+                text = _backend(target).text(argv + (["--previous"] if previous else []), namespace=_namespace(target))
+            except BcomeError:
+                unavailable.append(f"logs of {c['pod']}/{c['container']}")
+                continue
+            lines.append({"pod": c["pod"], "container": c["container"], "previous": previous,
+                          "lines": text.rstrip("\n").splitlines()})
+    return {
+        "path": target.path, "kind": r.kind.name, "name": r.name, "status": r.status.to_dict(),
+        "conditions": [{"type": str(c.get("type", "")), "status": str(c.get("status", "")),
+                        "reason": str(c.get("reason", "")), "message": str(c.get("message", "")),
+                        "since": (t.isoformat() if (t := parse_time(c.get("lastTransitionTime"))) else None)}
+                       for c in r.state.get("conditions") or []],
+        "rollout": _rollout(r), "containers": containers, "events": events[-EXPLAIN_EVENTS:], "logs": lines,
+        "related": [{"path": c.path, "kind": c.resource.kind.name, "status": c.resource.status.to_dict()}
+                    for c in target.children() if isinstance(c, ResourceNode)],
+        "unavailable": unavailable,
+    }
+
+
+def _rollout(r: Resource) -> dict[str, Any] | None:
+    """Where a workload's rollout stands, or None for anything else."""
+    kind, spec, state = r.kind.name, r.spec, r.state
+    if kind == "DaemonSet":
+        desired, ready = state.get("desiredNumberScheduled", 0), state.get("numberReady", 0)
+        updated, available = state.get("updatedNumberScheduled", 0), state.get("numberAvailable", 0)
+    elif kind in ("Deployment", "StatefulSet"):
+        desired, ready = spec.get("replicas", 1), state.get("readyReplicas", 0)
+        updated, available = state.get("updatedReplicas", 0), state.get("availableReplicas", ready)
+    else:
+        return None
+    progressing = next((c for c in state.get("conditions") or [] if c.get("type") == "Progressing"), {})
+    containers = ((spec.get("template") or {}).get("spec") or {}).get("containers") or []
+    return {"desired": desired, "ready": ready, "updated": updated, "available": available,
+            "revision": r.annotations.get(_REVISION, ""), "progress": str(progressing.get("reason", "")),
+            "images": [short_image(str(c.get("image", ""))) for c in containers]}
+
+
+def cmd_explain(session: Session, node: Node, args: dict[str, Any]) -> None:
+    data = _explain_data(session, node)
+    if args["output"]:
+        _emit(session, data, args["output"])
+        return
+    now = session.now()
+    status = Status(data["status"]["text"], Health(data["status"]["health"]), data["status"]["reason"],
+                    parse_time(data["status"]["since"]))
+    head = Text.assemble(("    ", ""), (data["kind"].lower(), "bc.muted"), " ", (data["name"], "bc.key"), "   ")
+    head.append_text(render.status_text(status))
+    if status.reason and status.reason != status.text:
+        head.append(f"  {status.reason}", "bc.muted")
+    if status.since:
+        head.append(f"  for {format_age(int((now - status.since).total_seconds()))}", "bc.muted")
+    out: list[RenderableType] = [render.title("explain", data["path"]), head]
+
+    def section(name: str, *body: RenderableType) -> None:
+        out.extend([Text(""), Text(f"    {name}", "bc.header"), *body])
+
+    if data["rollout"]:
+        r = data["rollout"]
+        section("ROLLOUT", render.key_values([
+            ("ready", f"{r['ready']}/{r['desired']}"), ("updated", str(r["updated"])), ("available", str(r["available"])),
+            ("revision", r["revision"] or "?"), ("progress", r["progress"] or "-"), ("images", ", ".join(r["images"]))]))
+    if data["conditions"]:
+        section("CONDITIONS", render.table(["TYPE", "STATUS", "REASON", "FOR", "MESSAGE"], [
+            [Text(c["type"], "bc.key"), c["status"], c["reason"],
+             format_age(int((now - t).total_seconds())) if (t := parse_time(c["since"])) else "",
+             Text(c["message"], "bc.muted")] for c in data["conditions"]]))
+    if data["containers"]:
+        section("CONTAINERS", render.table(["POD", "CONTAINER", "STATE", "RESTARTS", "LAST EXIT", "IMAGE"], [
+            [c["pod"], Text(c["container"], "bc.key"),
+             render.status_text(Status(c["state"], Health(c["health"]))), str(c["restarts"]),
+             f"{c['last_exit']['reason']} ({c['last_exit']['code']})" if c["last_exit"] else "",
+             Text(c["image"], "bc.muted")] for c in data["containers"]]))
+    if data["events"]:
+        section("EVENTS", render.table(["AGE", "TYPE", "REASON", "OBJECT", "MESSAGE"], [
+            [Resource({"metadata": {"creationTimestamp": e["time"]}}).age(now),
+             Text(e["type"], "bc.warn" if e["type"] == "Warning" else "bc.muted"), Text(e["reason"], "bc.key"),
+             e["object"], Text(e["message"], "bc.muted")] for e in data["events"]]))
+    for item in data["logs"]:
+        run = "previous run" if item["previous"] else "current run"
+        section(f"LOGS {item['pod']}/{item['container']} ({run}, last {EXPLAIN_LOG_LINES} lines)",
+                *[Text(f"      {line}") for line in item["lines"]] or [render.info("      (empty)")])
+    if data["related"]:
+        section("RELATED", render.table(["PATH", "KIND", "STATUS"], [
+            [Text(x["path"], "bc.key"), x["kind"],
+             render.status_text(Status(x["status"]["text"], Health(x["status"]["health"])))] for x in data["related"]]))
+    if data["unavailable"]:
+        out.extend([Text(""), render.info(f"    Couldn't read: {', '.join(data['unavailable'])}")])
+    session.out(*out)
+
+
 def _event_records(node: Node, warnings_only: bool) -> list[dict[str, Any]]:
     """The events `events` shows, oldest first, as data. `path` is the bcome path of the object an
     event is about, or None for a kind bcome doesn't list."""
@@ -1419,6 +1562,9 @@ def build_table() -> CommandTable:
                 aliases=("read",), applies=kinds("Secret"), where="a secret"),
         Command("status", "What isn't OK here and below, worst first", "Inspect", cmd_status, (PATH, OUTPUT),
                 many="together"),
+        Command("explain", "Everything about one thing: status, rollout, containers, events, failing logs, relations",
+                "Inspect", cmd_explain, (PATH, OUTPUT), applies=either(is_container, is_resource),
+                where="a resource or container"),
         Command("events", "Recent events, oldest first", "Inspect", cmd_events,
                 (PATH, Param("warnings", "Warnings only", flag=True, short="-w"), OUTPUT),
                 applies=lambda n: in_cluster(n) and not isinstance(n, KindNode),

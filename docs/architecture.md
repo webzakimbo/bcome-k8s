@@ -120,6 +120,8 @@ Every place has exactly one path. Nodes are built lazily and cached.
 - **What it reports** (`findings.findings_for`): the `Finding` of every object with a problem (D43), adjusted by `Settings.status` (`StatusSettings`): a pod still starting (`STARTING` reasons) is dropped until it has been at it longer than `pending`; a healthy-looking pod restarted `restarts` times or more becomes a `Restarting` warning, since its last restart; reasons in `ignore` are dropped. `rank` puts bad before warn, then the longest-standing first, then those with no start time, then by path.
 - **Output:** a table of problem, path, how long and reason, then a count; `-o json|yaml` gives `{path, findings, namespaces, unreadable}`. `-o` is allowed with a selection for `together` commands, which print one result.
 
+- **`explain PATH`** (`_explain_data`, `cmd_explain`) gathers one thing: its status, conditions, `_rollout` for workloads, the containers of its pods (`_log_sources`, so a service, a job or a cronjob's jobs count too), the namespace's events about it and its pods (the last 10), the last 20 log lines of failing containers (bad, or restarted and not ok; `--previous` when restarted), and its related nodes. `logs=False` leaves log lines out, for callers that mustn't see them (agents with sensitive data off, D36). Events or logs that can't be read are listed under `unavailable`, never an error.
+
 ## Tunnels (`tunnels.py`)
 
 `Session.tunnels` is a `Tunnels` registry: the `kubectl port-forward` processes this bcome process holds (D40, D44).

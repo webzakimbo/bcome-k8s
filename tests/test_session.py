@@ -622,6 +622,79 @@ class TestStatus:
         assert "Nothing wrong" in Harness(project_dir, cluster_backend()).run("status prod/shop")
 
 
+class TestExplain:
+    """`explain` gathers everything about one thing: status, conditions, rollout, pods, events, logs, relations."""
+
+    @pytest.fixture()
+    def ex(self, h: Harness) -> Harness:
+        events = {"items": [
+            {"type": "Warning", "reason": "BackOff", "message": "Back-off restarting failed container", "count": 9,
+             "metadata": {"namespace": "shop"}, "involvedObject": {"kind": "Pod", "name": "checkout-def"},
+             "lastTimestamp": "2026-12-01T11:58:00Z"},
+            {"type": "Normal", "reason": "Pulled", "message": "pulled", "metadata": {"namespace": "shop"},
+             "involvedObject": {"kind": "Pod", "name": "nightly-123-x"}, "lastTimestamp": "2026-12-01T11:00:00Z"},
+        ]}
+        original = h.backend.get_json
+        h.backend.get_json = (lambda args, namespace=None:  # type: ignore[method-assign]
+                              events if args[:2] == ["get", "events"] else original(args, namespace))
+        h.backend.text_result = "panic: connection refused\nexit 1"
+        return h
+
+    def test_a_failing_pod(self, ex: Harness) -> None:
+        data = json.loads(ex.run("explain prod/shop/po/checkout-def -o json"))
+        assert (data["path"], data["kind"], data["status"]["reason"]) == (
+            "/prod/shop/po/checkout-def", "Pod", "CrashLoopBackOff")
+        (container,) = data["containers"]
+        assert (container["pod"], container["container"], container["state"]) == ("checkout-def", "app", "CrashLoopBackOff")
+        assert [e["reason"] for e in data["events"]] == ["BackOff"]
+        assert data["logs"] == [{"pod": "checkout-def", "container": "app", "previous": False,
+                                 "lines": ["panic: connection refused", "exit 1"]}]
+        assert ex.backend.text_calls[-1] == (["logs", "pod/checkout-def", "-c", "app", "--tail", "20"], "shop")
+
+    def test_the_previous_run_of_a_container_that_restarted(self, ex: Harness) -> None:
+        ex.backend.namespaces["shop"][2]["status"]["containerStatuses"][0]["restartCount"] = 4
+        data = json.loads(ex.run("explain prod/shop/po/checkout-def -o json"))
+        assert data["logs"][0]["previous"] is True
+        assert "--previous" in ex.backend.text_calls[-1][0]
+
+    def test_a_healthy_pod_reads_no_logs(self, ex: Harness) -> None:
+        data = json.loads(ex.run("explain prod/shop/po/checkout-abc -o json"))
+        assert data["logs"] == [] and ex.backend.text_calls == []
+
+    def test_a_workload(self, ex: Harness) -> None:
+        data = json.loads(ex.run("explain prod/shop/deploy/checkout -o json"))
+        assert data["rollout"]["desired"] == 2 and data["rollout"]["ready"] == 2
+        assert [c["pod"] for c in data["containers"]] == ["checkout-abc", "checkout-def"]
+        assert [e["object"] for e in data["events"]] == ["pod/checkout-def"]
+        assert "/prod/shop/deploy/checkout/checkout-def" in [r["path"] for r in data["related"]]
+        assert [x["pod"] for x in data["logs"]] == ["checkout-def"]
+
+    def test_conditions(self, ex: Harness) -> None:
+        ex.backend.namespaces["shop"][0]["status"]["conditions"] = [
+            f.condition("Progressing", "False", "ProgressDeadlineExceeded", since="2026-12-01T11:30:00Z")]
+        data = json.loads(ex.run("explain prod/shop/deploy/checkout -o json"))
+        assert data["conditions"] == [{"type": "Progressing", "status": "False", "reason": "ProgressDeadlineExceeded",
+                                       "message": "", "since": "2026-12-01T11:30:00+00:00"}]
+        assert data["rollout"]["progress"] == "ProgressDeadlineExceeded"
+
+    def test_events_that_cant_be_read_are_a_note_not_an_error(self, h: Harness) -> None:
+        data = json.loads(h.run("explain prod/shop/po/checkout-abc -o json"))
+        assert data["events"] == [] and "events" in data["unavailable"]
+
+    def test_for_people(self, ex: Harness) -> None:
+        out = ex.run("explain prod/shop/deploy/checkout")
+        for heading in ("ROLLOUT", "CONTAINERS", "EVENTS", "LOGS", "RELATED"):
+            assert heading in out
+        assert "panic: connection refused" in out and "BackOff" in out
+
+    def test_a_container_explains_its_pod_and_its_own_logs(self, ex: Harness) -> None:
+        data = json.loads(ex.run("explain prod/shop/po/checkout-def/app -o json"))
+        assert data["path"] == "/prod/shop/po/checkout-def" and data["logs"][0]["container"] == "app"
+
+    def test_where_it_applies(self, h: Harness) -> None:
+        assert "explain" in h.run("explain prod/shop") and "a resource or container" in h.run("help explain")
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")

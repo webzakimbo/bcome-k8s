@@ -47,7 +47,7 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 ## M3. `status` and `explain` in the CLI, and `@check` (D36, MCP report step 2) (in progress, branch `m3-status`)
 
 - [x] `status PATH`: findings rolled up the tree, only what isn't OK, ranked, each with the path to look at next
-- [ ] `explain PATH`: status and conditions, recent events, rollout state, related objects, last log lines of failing containers
+- [x] `explain PATH`: status and conditions, recent events, rollout state, related objects, last log lines of failing containers
 - [ ] `@check` for plugins: selector-scoped, gets a `Ctx`, returns findings; failures reported and skipped; testable with `bcome.testing`
 - [x] Where thresholds live: built-in defaults plus a `status:` key in `bcome-eks.yml` (`restarts`, `pending`, `ignore`) (D45). Repeated warning events come with `explain`
 
