@@ -93,7 +93,7 @@ Change the label keys with `app_labels` in [settings](04-settings.md).
 
 ## Health
 
-Statuses are coloured by health: green is fine, yellow is degraded (not all replicas ready, pending, restarting), red is broken (CrashLoopBackOff, image pull errors, failed jobs, no ready replicas). Grey has no health to judge (completed pods, suspended CronJobs, services).
+Statuses are coloured by health: green is fine, yellow is degraded (not all replicas ready, pending, restarting, or a rollout stuck past its progress deadline while the old replicas still serve, shown as `3/3 stalled`), red is broken (CrashLoopBackOff, image pull errors, failed jobs, no ready replicas, a deployment that can't create pods). Grey has no health to judge (completed pods, suspended CronJobs, services).
 
 ## Finding things: `go`
 

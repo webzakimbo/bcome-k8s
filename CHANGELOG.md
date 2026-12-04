@@ -6,6 +6,12 @@ Releases are git tags (`vX.Y.Z`). Pin one with:
 pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 ```
 
+## Unreleased
+
+**Changed**
+
+- A deployment whose rollout is stuck past its progress deadline is no longer shown as healthy: it reads `3/3 stalled`, yellow while the old replicas still serve and red when none are ready. A deployment that can't create pods (`ReplicaFailure`) is red.
+
 ## 0.3.1
 
 - Documentation describes bcome on its own terms; no change in behaviour, file names or settings.

@@ -264,3 +264,13 @@ Decided by the user on 4 December 2026. Not yet built. Un-parks the MCP plan (D3
 - **Agent Client Protocol** through the `agent-client-protocol` Python SDK (asyncio, pydantic only), in the `ui` extra. The agent is launched as a subprocess from a profile (name, argv, environment) set in `bcome-eks.yml`: Claude through its ACP adapter, Kiro, Gemini or another; credentials stay with the agent.
 - **bcome's tools are `bcome mcp`,** passed as a stdio MCP server in `session/new`, so the read-only limits of D36 (listed environments, sensitive data off, no kubectl passthrough) apply to the chat too. bcome declines ACP's file and terminal methods and restricts the agent's own tools in a dedicated workspace, as the user's acp-chat-drop-in does.
 - **Shown as it happens:** streamed answers, a foldable trace of tool calls, and permission requests as cards with the agent's own options. Stop cancels the turn. Agent text is untrusted and rendered as `Text`.
+
+## D43. Health carries a reason and a since-time; problems are findings
+
+Decided on 4 December 2026, as the first step of the data layer (M1 in plan.md) that `bcome mcp` (D36) and `ui` (D38) share.
+
+- **`Status` keeps its `text` and `health`** and gains `reason` and `since`, both optional, so every existing caller keeps working. `reason` is a stable code: Kubernetes' own where it gives one (`CrashLoopBackOff`, `ImagePullBackOff`, `ProgressDeadlineExceeded`, `FailedCreate`, `BackoffLimitExceeded`, `Unschedulable`), otherwise bcome's (`NotReady`, `Pending`, `Terminating`, `Failed`). It is empty when nothing is wrong. Codes, not sentences, so agents, `ui` and plugin checks can match on them; the sentence stays in `text`.
+- **`since` comes from what Kubernetes records:** the `lastTransitionTime` of the condition behind the problem (`Ready` for a pod, `Available` or `Progressing` for a deployment, `Failed` for a job, `PodScheduled` for an unschedulable pod), the deletion timestamp for a terminating pod, a container's `finishedAt`, else creation. It is `None` where there is nothing to read; bcome never guesses.
+- **A finding is a problem at a path:** `Finding(path, kind, status)`, made only for warn and bad. Its `to_dict()` is the JSON shape for findings everywhere.
+- **A rollout past its progress deadline is a problem** even while the old replicas serve: `3/3 stalled`, a warning, bad when no replica is ready. Ready against desired alone showed it healthy. A ReplicaSet that can't create pods (`ReplicaFailure`) is bad. StatefulSets and DaemonSets keep replica counts: they report no progress deadline.
+

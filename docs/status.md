@@ -5,7 +5,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 794 pass, coverage 96.2% (gate: 85%).
+- **Tests:** 810 pass, coverage 96.2% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 - **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on three local branches, stacked, none pushed or merged:
@@ -28,6 +28,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 | workon (3 December) | `workon` selects path patterns, across namespaces and environments; commands given no path act on them as each declares (`many`, `per`), plugins included; `cd` stays inside the selection (D31). Also covers running one command in several containers (`exec` on a selection). Not yet run on a real cluster: worth checking `logs` across two clusters at once, and confirmation order on a real protected environment |
 | Views as paths (3 December) | `view/NAME/...` in every namespace: items you can `cd` to, select and run commands on; the `view` command is gone. `tree` draws one hierarchy per namespace (`default_view`, else workloads) and recurses from `/` and clusters, loading in parallel (D34). Not yet run on a real cluster: worth timing `tree /` on a large estate |
 | Research and decisions (3–4 December) | SRE workflow gaps; an MCP server, decided not built (D36); the palette's base tones (D37); a full-screen interface `ui`, decided not built (D38–D42), after three mock-ups. Reports in `reports/`, sources in `research_notes/`, the order of work in [plan.md](plan.md) |
+| Health as data (4 December, unreleased) | `Status` carries a `reason` code and a `since` time; problems become `Finding`s with a JSON shape; a rollout past its progress deadline reads `3/3 stalled` instead of healthy, and `ReplicaFailure` is bad (D43). First part of M1 |
 | Own terms (3 December, v0.3.1) | Code, tests and docs no longer name the tools bcome descends from; compatibility (`bcome-eks.yml`, `klass`, `orchestration/` ignored) is described by what it does, and file and package names are unchanged (D35). History and tags rewritten to match |
 
 ### Verified against a real cluster (dev)
@@ -43,7 +44,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: nothing in progress. Next: M1, the data layer shared by `bcome mcp` and `ui`, starting with stalled rollouts reading as unhealthy.
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M1, the data layer shared by `bcome mcp` and `ui`, on branch `m1-data-layer` (off `research/full-screen-interface`): health reasons and since-times as data, and stalled rollouts reading as unhealthy, are done (D43); next, data functions beside the built-ins' drawing, then `-o json` on them.
 
 ## The `ui` mock-ups
 

@@ -84,7 +84,9 @@ Every place has exactly one path. Nodes are built lazily and cached.
 - **`store.py` `NamespaceStore`:** loads all "bulk" kinds of a namespace in one `kubectl get pods,deployments,… -o json`. It fetches other kinds (secrets, CRDs) on demand, caches everything until `reload`, and is thread-safe because completion runs in a thread. `Backend` is the protocol `Kubectl` and the test fakes implement.
 - **`model.py`:**
   - `Kind` (names, short names, bulk or not) and `Resource` (accessors, age, `status`, `info`).
-  - `Status` / `Health` (ok, warn, bad, neutral) per kind.
+  - `Status` / `Health` (ok, warn, bad, neutral) per kind. A `Status` is for people (`text`, `health`) and data (`reason`, a stable code; `since`, when the condition began, from the condition's `lastTransitionTime` or a timestamp). `Status.to_dict()` gives plain data; `status.problem` is true for warn and bad.
+  - `Finding` (path, kind, status) and `finding(path, resource)`, which is `None` unless the resource has a problem: the shape `status`, `explain`, `-o json` and agents use (D43).
+  - Deployments read their conditions as well as their replica counts: `ReplicaFailure` is bad, and a `Progressing` condition of `ProgressDeadlineExceeded` is a stalled rollout (`3/3 stalled`), a warning while the old replicas serve and bad when none are ready. StatefulSets and DaemonSets have no such condition and use replica counts.
   - `Container` (merges spec and status) and `selector_matches` (matchLabels and matchExpressions).
 - **`relations.py`:** what is "below" a resource. Workloads and services go to selected pods, pods to containers, cronjobs to jobs, jobs to pods, ingresses to backend services, autoscalers to their target.
 - **`apps.py`:** groups a namespace into apps. First by `app_labels`, own or pod-template labels. Then selectors (workloads and services join the app of the pods they select), then ingresses and autoscalers join through their targets.

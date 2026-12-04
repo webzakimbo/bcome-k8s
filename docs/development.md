@@ -81,6 +81,8 @@ Fixtures:
 
 Edit `k8s/model.py` (`KINDS`, `_STATUS`, `_INFO`) and `k8s/relations.py` (`related`, `RELATED_KINDS`), with tests in `test_model.py` and `test_tree.py`. Update the kinds and relations tables in `05-navigation.md`.
 
+A health rule that reports a problem gives its `Status` a `reason` (Kubernetes' code if it has one, else a short CamelCase code of bcome's) and a `since` from the condition's `lastTransitionTime` where there is one (`_condition`, `_since`). Test both, as `TestReasons` does; `tests/factories.py` has `condition()` and a `conditions=` argument for pods and deployments. Add a new code to the health section of `05-navigation.md` if users will see it (D43).
+
 ### Change the user guide
 
 Edit `src/bcome/guide/*.md`. Every example block marked `# bcome/networks.yml`, `# bcome/bcome-eks.yml`, `# bcome/k8_hierarchy.yml` or `# bcome/plugins/<file>.py` is loaded by `test_guide.py`, so keep that first line on new examples. Projects refresh their copy with `bcome guide --force`.

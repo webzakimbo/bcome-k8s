@@ -20,6 +20,7 @@ def pod(
     waiting: str | None = None,
     owner: tuple[str, str] | None = None,
     containers: tuple[str, ...] = ("app",),
+    conditions: list[dict[str, Any]] | None = None,
     **metadata: Any,
 ) -> dict[str, Any]:
     statuses = []
@@ -34,16 +35,23 @@ def pod(
         metadata=meta,
         spec={"containers": [{"name": c, "image": f"repo/{c}:1.0", "env": [{"name": "A", "value": "1"}]} for c in containers],
               "initContainers": []},
-        status={"phase": phase, "containerStatuses": statuses},
+        status={"phase": phase, "containerStatuses": statuses, **({"conditions": conditions} if conditions else {})},
     )
 
 
-def deployment(name: str, replicas: int = 2, ready: int = 2, labels: dict[str, str] | None = None) -> dict[str, Any]:
+def condition(type_: str, status: str, reason: str = "", since: str = CREATED) -> dict[str, Any]:
+    """A status condition as Kubernetes reports it."""
+    return {"type": type_, "status": status, "reason": reason, "lastTransitionTime": since}
+
+
+def deployment(name: str, replicas: int = 2, ready: int = 2, labels: dict[str, str] | None = None,
+               conditions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return item(
         "Deployment", name,
         spec={"replicas": replicas, "selector": {"matchLabels": labels or {"app": name}},
               "template": {"spec": {"containers": [{"name": "app", "image": f"registry.example/team/{name}:1.4.2"}]}}},
-        status={"readyReplicas": ready, "updatedReplicas": ready, "replicas": replicas},
+        status={"readyReplicas": ready, "updatedReplicas": ready, "replicas": replicas,
+                **({"conditions": conditions} if conditions else {})},
     )
 
 

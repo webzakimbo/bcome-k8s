@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
 import pytest
 
@@ -8,6 +9,7 @@ from bcome.k8s.model import (
     Health,
     Resource,
     containers_of,
+    finding,
     format_age,
     kind_for_item,
     resolve_kind,
@@ -231,3 +233,102 @@ class TestSelectorMatches:
 
     def test_unknown_operator_does_not_match(self) -> None:
         assert not selector_matches({"matchExpressions": [{"key": "a", "operator": "Gt"}]}, {"a": "1"})
+
+
+STALLED_SINCE = "2026-12-01T12:16:00Z"
+
+
+class TestReasons:
+    """Every problem carries a stable reason code and, where Kubernetes records it, when it began."""
+
+    def test_healthy_pod_has_no_reason(self) -> None:
+        status = Resource(f.pod("p")).status
+        assert (status.reason, status.since) == ("", None)
+
+    def test_crashloop_reason_and_since_from_the_ready_condition(self) -> None:
+        raw = f.pod("p", waiting="CrashLoopBackOff", conditions=[f.condition("Ready", "False", since=STALLED_SINCE)])
+        status = Resource(raw).status
+        assert status.reason == "CrashLoopBackOff"
+        assert status.since == datetime(2026, 12, 1, 12, 16, tzinfo=timezone.utc)
+
+    def test_not_ready_pod(self) -> None:
+        status = Resource(f.pod("p", ready=False)).status
+        assert (status.reason, status.since) == ("NotReady", None)
+
+    def test_unschedulable_pod_takes_the_scheduler_reason(self) -> None:
+        raw = f.pod("p", phase="Pending", conditions=[f.condition("PodScheduled", "False", "Unschedulable")])
+        raw["status"]["containerStatuses"] = []
+        status = Resource(raw).status
+        assert (status.text, status.health, status.reason) == ("Pending", Health.WARN, "Unschedulable")
+        assert status.since == datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+
+    def test_terminating_since_deletion(self) -> None:
+        status = Resource(f.pod("p", deletionTimestamp=STALLED_SINCE)).status
+        assert status.reason == "Terminating"
+        assert status.since == datetime(2026, 12, 1, 12, 16, tzinfo=timezone.utc)
+
+    def test_short_deployment(self) -> None:
+        raw = f.deployment("d", ready=1, conditions=[f.condition("Available", "False", "MinimumReplicasUnavailable")])
+        status = Resource(raw).status
+        assert (status.health, status.reason) == (Health.WARN, "NotReady")
+        assert status.since == datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+
+    def test_failed_job_takes_the_condition_reason(self) -> None:
+        raw = f.job("j", failed=True)
+        raw["status"]["conditions"][0].update(reason="BackoffLimitExceeded", lastTransitionTime=STALLED_SINCE)
+        status = Resource(raw).status
+        assert (status.health, status.reason) == (Health.BAD, "BackoffLimitExceeded")
+
+    def test_pending_volume_claim(self) -> None:
+        status = Resource(f.item("PersistentVolumeClaim", "c", status={"phase": "Pending"})).status
+        assert status.reason == "Pending"
+
+    def test_waiting_container(self) -> None:
+        (c,) = containers_of(Resource(f.pod("p", waiting="ImagePullBackOff")))
+        assert c.status.reason == "ImagePullBackOff"
+
+    def test_status_as_data(self) -> None:
+        raw = f.pod("p", waiting="CrashLoopBackOff", conditions=[f.condition("Ready", "False", since=STALLED_SINCE)])
+        assert Resource(raw).status.to_dict() == {
+            "text": "CrashLoopBackOff", "health": "bad", "reason": "CrashLoopBackOff",
+            "since": "2026-12-01T12:16:00+00:00"}
+
+
+class TestStalledRollouts:
+    """A rollout past its progress deadline is a problem, even while the old replicas still serve."""
+
+    def stalled(self, ready: int) -> dict[str, Any]:
+        return f.deployment("d", replicas=3, ready=ready, conditions=[
+            f.condition("Available", "True", "MinimumReplicasAvailable"),
+            f.condition("Progressing", "False", "ProgressDeadlineExceeded", since=STALLED_SINCE)])
+
+    def test_old_replicas_still_serving_is_a_warning(self) -> None:
+        status = Resource(self.stalled(ready=3)).status
+        assert (status.text, status.health, status.reason) == ("3/3 stalled", Health.WARN, "ProgressDeadlineExceeded")
+        assert status.since == datetime(2026, 12, 1, 12, 16, tzinfo=timezone.utc)
+
+    def test_nothing_serving_is_bad(self) -> None:
+        assert Resource(self.stalled(ready=0)).status.health == Health.BAD
+
+    def test_progressing_rollout_is_not_a_problem(self) -> None:
+        raw = f.deployment("d", conditions=[f.condition("Progressing", "True", "ReplicaSetUpdated")])
+        assert Resource(raw).status.health == Health.OK
+
+    def test_replica_failure_is_bad(self) -> None:
+        raw = f.deployment("d", ready=0, conditions=[f.condition("ReplicaFailure", "True", "FailedCreate")])
+        status = Resource(raw).status
+        assert (status.health, status.reason) == (Health.BAD, "FailedCreate")
+
+
+class TestFinding:
+    def test_problems_become_findings(self) -> None:
+        raw = f.pod("p", waiting="CrashLoopBackOff", conditions=[f.condition("Ready", "False", since=STALLED_SINCE)])
+        found = finding("/prod/shop/po/p", Resource(raw))
+        assert found is not None
+        assert found.to_dict() == {
+            "path": "/prod/shop/po/p", "kind": "Pod", "text": "CrashLoopBackOff", "health": "bad",
+            "reason": "CrashLoopBackOff", "since": "2026-12-01T12:16:00+00:00"}
+
+    def test_healthy_and_neutral_are_not_findings(self) -> None:
+        assert finding("/prod/shop/po/p", Resource(f.pod("p"))) is None
+        assert finding("/prod/shop/svc/s", Resource(f.service("s"))) is None

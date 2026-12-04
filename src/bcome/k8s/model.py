@@ -15,8 +15,37 @@ class Health(Enum):
 
 @dataclass(frozen=True)
 class Status:
+    """How something is, for people (`text`, `health`) and as data (`reason`, `since`).
+
+    `reason` is a stable code for a problem: Kubernetes' own where it gives one (CrashLoopBackOff,
+    ProgressDeadlineExceeded, BackoffLimitExceeded, Unschedulable), else bcome's (NotReady, Pending,
+    Terminating, Failed). Empty when nothing is wrong. `since` is when the condition behind it began,
+    where Kubernetes records that."""
+
     text: str
     health: Health = Health.NEUTRAL
+    reason: str = ""
+    since: datetime | None = None
+
+    @property
+    def problem(self) -> bool:
+        return self.health in (Health.WARN, Health.BAD)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"text": self.text, "health": self.health.value, "reason": self.reason,
+                "since": self.since.isoformat() if self.since else None}
+
+
+@dataclass(frozen=True)
+class Finding:
+    """Something that isn't OK, at a path: the shape `status`, `explain` and agents work with."""
+
+    path: str
+    kind: str
+    status: Status
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"path": self.path, "kind": self.kind, **self.status.to_dict()}
 
 
 @dataclass(frozen=True)
@@ -90,6 +119,15 @@ def _parse_time(value: Any) -> datetime | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+
+
+def _condition(r: Resource, type_: str) -> dict[str, Any]:
+    """The status condition of this type, or an empty dict."""
+    return next((c for c in r.state.get("conditions") or [] if c.get("type") == type_), {})
+
+
+def _since(condition: dict[str, Any]) -> datetime | None:
+    return _parse_time(condition.get("lastTransitionTime"))
 
 
 def age_since(timestamp: Any, now: datetime | None = None) -> str:
@@ -192,41 +230,63 @@ class Resource:
 
 
 def _pod_status(r: Resource) -> Status:
-    if r.metadata.get("deletionTimestamp"):
-        return Status("Terminating", Health.WARN)
+    deleted = r.metadata.get("deletionTimestamp")
+    if deleted:
+        return Status("Terminating", Health.WARN, "Terminating", _parse_time(deleted))
     phase = str(r.state.get("phase") or "Unknown")
     if phase == "Succeeded":
         return Status("Completed")
     if phase == "Failed":
-        return Status(str(r.state.get("reason") or "Failed"), Health.BAD)
+        reason = str(r.state.get("reason") or "Failed")
+        return Status(reason, Health.BAD, reason)
+    not_ready_since = _since(_condition(r, "Ready"))
     statuses = r.state.get("containerStatuses") or []
     for s in [*(r.state.get("initContainerStatuses") or []), *statuses]:
         reason = ((s.get("state") or {}).get("waiting") or {}).get("reason")
         if reason in _BAD_WAITING:
-            return Status(reason, Health.BAD)
+            return Status(reason, Health.BAD, reason, not_ready_since)
     for s in statuses:
         reason = ((s.get("state") or {}).get("waiting") or {}).get("reason")
         if reason:
-            return Status(reason, Health.WARN)
+            return Status(reason, Health.WARN, reason, not_ready_since)
     if phase != "Running":
-        return Status(phase, Health.WARN)
+        scheduled = _condition(r, "PodScheduled")
+        if scheduled.get("status") == "False" and scheduled.get("reason"):
+            return Status(phase, Health.WARN, str(scheduled["reason"]), _since(scheduled))
+        return Status(phase, Health.WARN, phase, _parse_time(r.metadata.get("creationTimestamp")))
     ready = sum(1 for s in statuses if s.get("ready"))
-    health = Health.OK if statuses and ready == len(statuses) else Health.WARN
-    return Status(f"Running {ready}/{len(statuses)}", health)
+    if statuses and ready == len(statuses):
+        return Status(f"Running {ready}/{len(statuses)}", Health.OK)
+    return Status(f"Running {ready}/{len(statuses)}", Health.WARN, "NotReady", not_ready_since)
 
 
-def _replica_status(ready: int, desired: int) -> Status:
+def _replica_status(ready: int, desired: int, since: datetime | None = None) -> Status:
     text = f"{ready}/{desired}"
     if desired == 0:
         return Status(text)
     if ready >= desired:
         return Status(text, Health.OK)
-    return Status(text, Health.BAD if ready == 0 else Health.WARN)
+    return Status(text, Health.BAD if ready == 0 else Health.WARN, "NotReady", since)
 
 
 def _deployment_status(r: Resource) -> Status:
+    """Ready against desired, and the rollout conditions: a rollout past its progress deadline is a
+    problem even while the old replicas still serve, and a ReplicaSet that can't create pods is bad."""
     desired = int(r.spec.get("replicas", 1))
-    return _replica_status(int(r.state.get("readyReplicas") or 0), desired)
+    ready = int(r.state.get("readyReplicas") or 0)
+    failure = _condition(r, "ReplicaFailure")
+    if failure.get("status") == "True":
+        reason = str(failure.get("reason") or "ReplicaFailure")
+        return Status(f"{ready}/{desired} {reason}", Health.BAD, reason, _since(failure))
+    progressing = _condition(r, "Progressing")
+    if progressing.get("status") == "False" and progressing.get("reason") == "ProgressDeadlineExceeded":
+        return Status(f"{ready}/{desired} stalled", Health.BAD if ready == 0 else Health.WARN,
+                      "ProgressDeadlineExceeded", _since(progressing))
+    return _replica_status(ready, desired, _since(_condition(r, "Available")))
+
+
+def _statefulset_status(r: Resource) -> Status:
+    return _replica_status(int(r.state.get("readyReplicas") or 0), int(r.spec.get("replicas", 1)))
 
 
 def _daemonset_status(r: Resource) -> Status:
@@ -236,7 +296,8 @@ def _daemonset_status(r: Resource) -> Status:
 def _job_status(r: Resource) -> Status:
     conditions = {c.get("type"): c.get("status") for c in r.state.get("conditions") or []}
     if conditions.get("Failed") == "True":
-        return Status("Failed", Health.BAD)
+        failed = _condition(r, "Failed")
+        return Status("Failed", Health.BAD, str(failed.get("reason") or "Failed"), _since(failed))
     if conditions.get("Complete") == "True":
         return Status(f"Complete {r.state.get('succeeded', 0)}/{r.spec.get('completions', 1)}", Health.OK)
     if r.state.get("active"):
@@ -260,13 +321,13 @@ def _hpa_status(r: Resource) -> Status:
 def _pvc_status(r: Resource) -> Status:
     phase = str(r.state.get("phase") or "Unknown")
     health = {"Bound": Health.OK, "Pending": Health.WARN, "Lost": Health.BAD}.get(phase, Health.NEUTRAL)
-    return Status(phase, health)
+    return Status(phase, health, phase if health in (Health.WARN, Health.BAD) else "")
 
 
 _STATUS = {
     "Pod": _pod_status,
     "Deployment": _deployment_status,
-    "StatefulSet": _deployment_status,
+    "StatefulSet": _statefulset_status,
     "DaemonSet": _daemonset_status,
     "Job": _job_status,
     "CronJob": _cronjob_status,
@@ -334,14 +395,16 @@ class Container:
         if "running" in state:
             if self.state_data.get("ready", True):
                 return Status("Running", Health.OK)
-            return Status("Running (not ready)", Health.WARN)
+            return Status("Running (not ready)", Health.WARN, "NotReady")
         if "waiting" in state:
             reason = str((state["waiting"] or {}).get("reason") or "Waiting")
-            return Status(reason, Health.BAD if reason in _BAD_WAITING else Health.WARN)
+            return Status(reason, Health.BAD if reason in _BAD_WAITING else Health.WARN, reason)
         if "terminated" in state:
             term = state["terminated"] or {}
             reason = str(term.get("reason") or "Terminated")
-            return Status(reason, Health.NEUTRAL if term.get("exitCode", 1) == 0 else Health.BAD)
+            if term.get("exitCode", 1) == 0:
+                return Status(reason)
+            return Status(reason, Health.BAD, reason, _parse_time(term.get("finishedAt")))
         return Status("Unknown")
 
 
@@ -368,3 +431,9 @@ def containers_of(pod: Resource) -> list[Container]:
         for spec in specs:
             result.append(Container(pod=pod, spec=spec, state_data=statuses.get(spec.get("name"), {}), init=init))
     return result
+
+
+def finding(path: str, resource: Resource) -> Finding | None:
+    """A finding for this resource at this path, or None when nothing is wrong."""
+    status = resource.status
+    return Finding(path, resource.kind.name, status) if status.problem else None
