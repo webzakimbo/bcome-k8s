@@ -285,6 +285,77 @@ class TestInspect:
         assert "No events" in h.run("events prod/shop")
 
 
+EVENTS = {"items": [
+    {"type": "Warning", "reason": "BackOff", "message": "Back-off restarting", "count": 7,
+     "metadata": {"namespace": "shop"},
+     "involvedObject": {"kind": "Pod", "name": "checkout-def"}, "lastTimestamp": "2026-12-01T11:58:00Z"},
+    {"type": "Normal", "reason": "Pulled", "message": "pulled image\n",
+     "metadata": {"namespace": "shop"},
+     "involvedObject": {"kind": "Pod", "name": "checkout-abc"}, "lastTimestamp": "2026-12-01T11:00:00Z"},
+    {"type": "Normal", "reason": "Synced", "message": "synced", "metadata": {"namespace": "kong"},
+     "involvedObject": {"kind": "KongPlugin", "name": "auth"}, "lastTimestamp": "2026-12-01T10:30:00Z"},
+]}
+
+
+class TestDataOutput:
+    """`-o json|yaml` gives the data a command draws from, so scripts and agents see what people see (D43)."""
+
+    @pytest.fixture()
+    def events(self, h: Harness) -> Harness:
+        original = h.backend.get_json
+        h.backend.get_json = (lambda args, namespace=None:  # type: ignore[method-assign]
+                              EVENTS if args[:2] == ["get", "events"] else original(args, namespace))
+        return h
+
+    def test_ls_adds_bcomes_view_beside_the_kubernetes_fields(self, h: Harness) -> None:
+        (item,) = json.loads(h.run("ls prod/shop/deploy -o json"))
+        assert item["metadata"]["name"] == "checkout"
+        assert item["bcome"]["path"] == "/prod/shop/deploy/checkout"
+        assert set(item["bcome"]["status"]) == {"text", "health", "reason", "since"}
+
+    def test_ls_of_one_resource_and_of_a_container(self, h: Harness) -> None:
+        assert json.loads(h.run("ls prod/shop/svc/checkout -o json"))["bcome"]["path"] == "/prod/shop/svc/checkout"
+        container = json.loads(h.run("ls prod/shop/po/checkout-abc/app -o json"))
+        assert container["name"] == "app"
+        assert container["bcome"] == {"path": "/prod/shop/po/checkout-abc/app",
+                                      "status": {"text": "Running", "health": "ok", "reason": "", "since": None}}
+
+    def test_ls_of_an_app_uses_paths_below_the_app(self, h: Harness) -> None:
+        paths = [i["bcome"]["path"] for i in json.loads(h.run("ls prod/shop/app/checkout -o json"))]
+        assert "/prod/shop/app/checkout/deploy/checkout" in paths
+
+    def test_ls_yaml_has_the_same_data(self, h: Harness) -> None:
+        (item,) = yaml.safe_load(h.run("ls prod/shop/deploy -o yaml"))
+        assert item["bcome"]["path"] == "/prod/shop/deploy/checkout"
+
+    def test_events_as_data(self, events: Harness) -> None:
+        records = json.loads(events.run("events prod/shop -o json"))
+        assert [r["reason"] for r in records] == ["Synced", "Pulled", "BackOff"]
+        assert records[2] == {"time": "2026-12-01T11:58:00Z", "namespace": "shop", "type": "Warning",
+                              "reason": "BackOff", "object": "pod/checkout-def", "path": "/prod/shop/po/checkout-def",
+                              "message": "Back-off restarting", "count": 7}
+        assert records[1]["message"] == "pulled image"
+
+    def test_events_of_a_kind_bcome_does_not_list_have_no_path(self, events: Harness) -> None:
+        records = json.loads(events.run("events prod -o json"))
+        assert records[0]["object"] == "kongplugin/auth" and records[0]["path"] is None
+
+    def test_events_data_honours_warnings_only(self, events: Harness) -> None:
+        assert [r["reason"] for r in yaml.safe_load(events.run("events prod/shop -w -o yaml"))] == ["BackOff"]
+
+    def test_no_events_is_an_empty_list(self, h: Harness) -> None:
+        original = h.backend.get_json
+        h.backend.get_json = lambda args, namespace=None: {"items": []} if args[1] == "events" else original(args, namespace)  # type: ignore[method-assign]
+        assert json.loads(h.run("events prod/shop -o json")) == []
+
+    def test_env_as_data(self, h: Harness) -> None:
+        assert json.loads(h.run("env prod/shop/po/checkout-abc/app -o json")) == {
+            "container": "app", "path": "/prod/shop/po/checkout-abc/app", "env": [{"name": "A", "value": "1"}]}
+
+    def test_help_offers_output(self, h: Harness) -> None:
+        assert "-o" in h.run("help events") and "-o" in h.run("help env")
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")

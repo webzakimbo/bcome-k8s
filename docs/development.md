@@ -61,7 +61,8 @@ Fixtures:
 2. Add a `cmd_<name>(session, node, args)` handler in `commands/builtin.py`, and register a `Command` in `build_table()` with its `Param`s, `applies` predicate and group. Set `writes=True` if it changes anything.
 3. Declare what it does with a `workon` selection: `many=` (`each` is the default; `together`, `one`, or `ignore` for navigation) and, if it works on a whole namespace or environment, `per=`. `help COMMAND` shows the result, and the table in "Working on a selection" in `06-commands.md` must list it.
 4. Give the `Command` a `where=` matching the "Where" column of `src/bcome/guide/06-commands.md`, and document it there. `test_guide.py` fails until both agree.
-5. Update `docs/architecture.md` if it changes how things fit together, and add a decision if you chose between alternatives (D30).
+5. If it shows data, build the data first in a function of its own and render from it, then offer `OUTPUT` (`-o json|yaml`) through `_emit`. Objects keep Kubernetes' fields and add bcome's view under `bcome` (`_with_view`); test the data shape in `TestDataOutput`.
+6. Update `docs/architecture.md` if it changes how things fit together, and add a decision if you chose between alternatives (D30).
 
 ### Extend the plugin API
 

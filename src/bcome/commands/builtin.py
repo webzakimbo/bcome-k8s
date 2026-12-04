@@ -14,7 +14,7 @@ from rich.text import Text
 from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig
 from bcome.errors import Aborted, BcomeError, NotFoundError, UsageError
-from bcome.k8s.model import Container, Health, Resource, Status, short_image
+from bcome.k8s.model import Container, Health, Resource, Status, resolve_kind, short_image
 from bcome.selection import absolute, covers, resolve_many
 from bcome.session import ExitRequested, Session
 from bcome.toolshell import HELM, KUBECTL, Tool, run_tool, run_tool_shell
@@ -185,9 +185,10 @@ def _raw_of(node: Node) -> Any:
     if isinstance(node, AppsNode):
         return {a.name: [{"kind": r.kind.name, "name": r.name} for r in a.members] for a in node.namespace.apps()}
     if isinstance(node, AppNode):
-        return [_strip(r.raw) for r in node.members()]
+        return [_with_view(_strip(r.raw), f"{kind.path}/{r.name}", r.status)
+                for kind in node.children() if isinstance(kind, KindNode) for r in kind.resources()]
     if isinstance(node, KindNode):
-        return [_strip(r.raw) for r in node.resources()]
+        return [_with_view(_strip(r.raw), f"{node.path}/{r.name}", r.status) for r in node.resources()]
     if isinstance(node, ViewsNode):
         return {view.segment: view.view.description for view in node.children() if isinstance(view, ViewNode)}
     if isinstance(node, ViewNode):
@@ -195,9 +196,14 @@ def _raw_of(node: Node) -> Any:
     if isinstance(node, ViewItemNode):
         return node.raw
     if isinstance(node, ResourceNode):
-        return _strip(node.resource.raw)
+        return _with_view(_strip(node.resource.raw), node.path, node.resource.status)
     assert isinstance(node, ContainerNode)
-    return node.container.spec
+    return _with_view(node.container.spec, node.path, node.container.status)
+
+
+def _with_view(raw: dict[str, Any], path: str, status: Status) -> dict[str, Any]:
+    """Kubernetes' fields untouched, and bcome's view of the object beside them under `bcome` (D43)."""
+    return {**raw, "bcome": {"path": path, "status": status.to_dict()}}
 
 
 def _env_record(node: Node) -> dict[str, Any]:
@@ -584,12 +590,23 @@ def _highlight_yaml(text: str) -> Text:
     return out
 
 
-def cmd_env(session: Session, node: Node, args: dict[str, Any]) -> None:
+def _env_data(node: Node) -> dict[str, Any]:
+    """The environment `env` shows, as data: references are shown as references, never resolved."""
     container = _pick_container(node, None)
-    if not container.env:
+    path = node.path if isinstance(node, ContainerNode) else f"{node.path}/{container.name}"
+    return {"container": container.name, "path": path,
+            "env": [{"name": name, "value": value} for name, value in container.env]}
+
+
+def cmd_env(session: Session, node: Node, args: dict[str, Any]) -> None:
+    data = _env_data(node)
+    if args["output"]:
+        _emit(session, data, args["output"])
+    elif not data["env"]:
         session.out(render.info("No environment variables declared."))
-        return
-    session.out(render.title(f"env {container.name}", node.path), Text(""), render.key_values(container.env))
+    else:
+        session.out(render.title(f"env {data['container']}", node.path), Text(""),
+                    render.key_values([(e["name"], e["value"]) for e in data["env"]]))
 
 
 def _decoded(resource: Resource) -> dict[str, str | bytes]:
@@ -641,10 +658,11 @@ def cmd_decode(session: Session, node: Node, args: dict[str, Any]) -> None:
                     render.key_values([(k, Text(_shown(v))) for k, v in values.items()]))
 
 
-def cmd_events(session: Session, node: Node, args: dict[str, Any]) -> None:
+def _event_records(node: Node, warnings_only: bool) -> list[dict[str, Any]]:
+    """The events `events` shows, oldest first, as data. `path` is the bcome path of the object an
+    event is about, or None for a kind bcome doesn't list."""
     backend = _backend(node)
-    every_namespace = isinstance(node, ClusterNode)
-    if every_namespace:
+    if isinstance(node, ClusterNode):
         data = backend.get_json(["get", "events", "-A"])
     elif isinstance(node, (ResourceNode, ContainerNode)):
         r = _resource_for(node)
@@ -652,24 +670,45 @@ def cmd_events(session: Session, node: Node, args: dict[str, Any]) -> None:
         data = backend.get_json(["get", "events", "--field-selector", selector], namespace=_namespace(node))
     else:
         data = backend.get_json(["get", "events"], namespace=_namespace(node))
-    items = [e for e in data.get("items") or [] if not args["warnings"] or e.get("type") == "Warning"]
-    if not items:
-        session.out(render.info("No events."))
-        return
+    items = [e for e in data.get("items") or [] if not warnings_only or e.get("type") == "Warning"]
     items.sort(key=_event_time)
-    now = session.now()
-    rows = []
+    cluster = _cluster_path(node)
+    records = []
     for e in items:
         obj = e.get("involvedObject") or {}
+        namespace = str(obj.get("namespace") or (e.get("metadata") or {}).get("namespace") or "")
+        kind = resolve_kind(str(obj.get("kind", "")))
+        name = str(obj.get("name", ""))
+        records.append({
+            "time": _event_time(e), "namespace": namespace, "type": str(e.get("type", "")),
+            "reason": str(e.get("reason", "")), "object": f"{str(obj.get('kind', '')).lower()}/{name}",
+            "path": f"{cluster}/{namespace}/{kind.short}/{name}" if kind and namespace else None,
+            "message": str(e.get("message", "")).strip(), "count": e.get("count"),
+        })
+    return records
+
+
+def cmd_events(session: Session, node: Node, args: dict[str, Any]) -> None:
+    records = _event_records(node, args["warnings"])
+    if args["output"]:
+        _emit(session, records, args["output"])
+        return
+    if not records:
+        session.out(render.info("No events."))
+        return
+    every_namespace = isinstance(node, ClusterNode)
+    now = session.now()
+    rows = []
+    for e in records:
         row: list[str | Text] = [
-            Resource({"metadata": {"creationTimestamp": _event_time(e)}}).age(now),
-            Text(str(e.get("type", "")), "bc.warn" if e.get("type") == "Warning" else "bc.muted"),
-            Text(str(e.get("reason", "")), "bc.key"),
-            f"{str(obj.get('kind', '')).lower()}/{obj.get('name', '')}",
-            Text(str(e.get("message", "")).strip(), "bc.muted"),
+            Resource({"metadata": {"creationTimestamp": e["time"]}}).age(now),
+            Text(e["type"], "bc.warn" if e["type"] == "Warning" else "bc.muted"),
+            Text(e["reason"], "bc.key"),
+            e["object"],
+            Text(e["message"], "bc.muted"),
         ]
         if every_namespace:
-            row.insert(0, Text(str((e.get("metadata") or {}).get("namespace", "")), "bc.namespace"))
+            row.insert(0, Text(e["namespace"], "bc.namespace"))
         rows.append(row)
     headers = ["AGE", "TYPE", "REASON", "OBJECT", "MESSAGE"]
     session.out(render.title("events", node.path),
@@ -1103,13 +1142,13 @@ def build_table() -> CommandTable:
                 applies=either(is_resource, is_container), where="a resource or container"),
         Command("yaml", "Show the resource as YAML", "Inspect", cmd_yaml, (PATH,),
                 applies=either(is_resource, is_container), where="a resource or container"),
-        Command("env", "Show a container's environment", "Inspect", cmd_env, (PATH,),
+        Command("env", "Show a container's environment", "Inspect", cmd_env, (PATH, OUTPUT),
                 applies=either(is_container, kinds("Pod")), where="a pod or container"),
         Command("decode", "Show a Secret's values decoded from base64", "Inspect", cmd_decode,
                 (PATH, Param("key", "Print only this key's value", short="-k", completes=_secret_keys), OUTPUT),
                 aliases=("read",), applies=kinds("Secret"), where="a secret"),
         Command("events", "Recent events, oldest first", "Inspect", cmd_events,
-                (PATH, Param("warnings", "Warnings only", flag=True, short="-w")),
+                (PATH, Param("warnings", "Warnings only", flag=True, short="-w"), OUTPUT),
                 applies=lambda n: in_cluster(n) and not isinstance(n, KindNode),
                 where="a cluster, namespace, app, resource or container"),
         Command("logs", "Logs of a pod, or of every pod in a namespace or app: recent lines, then new ones",

@@ -23,15 +23,15 @@ Order: data layer, then tunnels in the shell (useful on their own), then the MCP
 - [x] Three mock-ups of `ui` in Textual over invented data: list and details (rejected: it blurred "where am I"), the node page, then the kubectl pane, tunnels, splits and chat. The last is in `experiments/ui_mockup/` (see its README)
 - [ ] Merge the three stacked branches into `main` (needs the user's go-ahead; nothing is pushed)
 
-## M1. The data layer (in progress, branch `m1-data-layer`)
+## M1. The data layer (done, branch `m1-data-layer`)
 
 Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `ui`.
 
 - [x] **Findings as data.** Beside `Status(text, health)` in `k8s/model.py`, a finding: path, severity (warn, bad), reason code (CrashLoopBackOff, ImagePullBackOff, a failed job, a pending pod, a rollout not progressing, repeated warning events), and since-time where known. Existing renderers keep working
 - [x] **Stalled rollouts read as unhealthy.** Deployment status uses the `Progressing` condition (`ProgressDeadlineExceeded`), not only ready against desired. The open bug from the 3 December research
-- [ ] **Data beside drawing for the built-ins `ui` and MCP need:** listings, `describe`, `env`, `events`. Each command's handler calls a data function, then renders it
-- [ ] **`-o json` on those commands**, from the same data (the UX review item)
-- [ ] Docs: architecture (the data layer), decisions (how findings are shaped), development (how to add a reason), status. Done for the first two tasks (D43); the rest comes with the data functions
+- [x] **Data beside drawing for the built-ins `ui` and MCP need:** listings, `env`, `events`. Each command's handler calls a data function, then renders it. `describe` stays kubectl's text; its data counterpart is `get` (M4)
+- [x] **`-o json` on those commands**, from the same data (the UX review item). `ls` keeps Kubernetes' fields and adds a `bcome` block
+- [x] Docs: architecture (the data layer), decisions (D43), development (how to add a reason; data first, then drawing), guide (`06-commands.md`), changelog, status
 
 ## M2. Tunnels held by bcome, in the shell (D40)
 

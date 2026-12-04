@@ -8,7 +8,7 @@
 
 | Command | Where | What it does |
 |---|---|---|
-| `ls [PATH] [-o {json,yaml}]` | anywhere | list what is here with health. `-o` prints raw data for scripts |
+| `ls [PATH] [-o {json,yaml}]` | anywhere | list what is here with health. `-o` prints the data for scripts: Kubernetes' fields as they are, with bcome's path and status (text, health, reason, since) under `bcome` |
 | `cd [TARGET]` | anywhere | move (`..` up, `-` back, `/` or nothing for the top) |
 | `go TERM` | anywhere | jump to the best match for part of a name. See [Navigation](05-navigation.md#finding-things-go) |
 | `tree [PATH] [--depth DEPTH] [--view VIEW]` | anywhere | draw what is below a path, 3 levels by default. A namespace is drawn as one hierarchy: the project's `default_view`, or else its workloads (deployments, statefulsets and daemonsets with their pods, cronjobs with their jobs, jobs and pods nothing else owns), so each object appears once. From `/` or a cluster it goes down through every environment and namespace, loading them in parallel; an environment that can't be read is marked ✗ and the rest is drawn. `--view VIEW` draws every namespace with that view instead, from a namespace, a cluster or `/`; `tree PATH/view/NAME` draws a view of one namespace. See [Views](07-views.md) |
@@ -20,9 +20,9 @@
 |---|---|---|
 | `describe [PATH]` | a resource or container | `kubectl describe`. On a container, describes its pod |
 | `yaml [PATH]` | a resource or container | the object as YAML, without `managedFields` |
-| `env [PATH]` | a pod or container | a container's environment variables; references show as `<secretKeyRef name/key>` |
+| `env [PATH] [-o {json,yaml}]` | a pod or container | a container's environment variables; references show as `<secretKeyRef name/key>`, never resolved. `-o` gives the same as data |
 | `decode [PATH] [-k KEY] [-o {json,yaml}]` | a secret | the secret's values decoded from base64. `-k KEY` prints that one value and nothing else, for piping. Values that aren't text show as `<binary, N bytes>`. `read` is another name for it |
-| `events [PATH] [-w]` | a cluster, namespace, app, resource or container | recent events, oldest first. `-w` shows warnings only. On a cluster, all namespaces |
+| `events [PATH] [-w] [-o {json,yaml}]` | a cluster, namespace, app, resource or container | recent events, oldest first. `-w` shows warnings only. On a cluster, all namespaces. `-o` gives each event as data, with the bcome path of the object it is about |
 
 ## Interact
 
@@ -181,6 +181,12 @@ bcome --debug prod ls               # show every kubectl/aws call
 Exit status is 0 on success and 1 when a command fails (2 for bad global options). For kubectl commands that bcome hands over to (`logs`, `k`, …), bcome exits with kubectl's status; the kubectl and Helm shells exit with the status of their last command.
 
 Errors, warnings and the "waiting for the cluster" spinner go to stderr, so output you pipe stays clean: `bcome ls prod/store/po -o json | jq` gets JSON or nothing.
+
+`-o json|yaml` gives the data the command draws from, so a script sees what you see. On `ls`, each object keeps Kubernetes' fields and gains a `bcome` block with its path and status: `text` as shown, `health` (`ok`, `warn`, `bad`, `neutral`), a `reason` code for a problem (`CrashLoopBackOff`, `ProgressDeadlineExceeded`, `NotReady`, …) and `since`, when it began, where Kubernetes records it. For example, every pod in trouble and why:
+
+```sh
+bcome ls prod/store/po -o json | jq -r '.[] | select(.bcome.status.reason != "") | "\(.bcome.path) \(.bcome.status.reason)"'
+```
 
 ## Quoting
 
