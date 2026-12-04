@@ -107,7 +107,31 @@ Its parts move: the running list into A3 (the work area holds what runs), termin
 ## A0. Principles and the parity checklist (D61)
 
 - [x] Principles recorded (D61); dev tags replaced by the `dev` branch (D60)
-- [ ] The parity checklist: everything a person does in the shell, and where it lives in the app. To start from: typing a path to go anywhere (with completion and history), `cd -`, `ls` and `tree`, `workon` selections (visible while set), `help` and `guide`, `login`, protected confirmations, `go`/`find` with several matches, `tunnel` and `tunnels`, `logs`, `shell`/`exec`, the kubectl and Helm shells (pipes, `\` commands, scope), plugin commands and their questions, `-o json|yaml` output to copy, the shell's history, the prompt's environment and protection cues, `exit`
+- [~] The parity checklist: what a person can do in the shell, as needs; how the app does each is decided item by item (`cd` suits a command line, the app needs no `cd` to move between namespaces). Agreed in principle with the user; the app's way is "to decide" for each:
+
+  | A person needs to… | In the shell today | In the app |
+  |---|---|---|
+  | see where they are, which environment, whether it is protected | the prompt, its colour | to decide |
+  | move down, up, back, and to any place they can name | `cd`, `..`, `cd -`, typing a path with completion | to decide |
+  | find something by name, and choose when several match | `find`, `go` | to decide |
+  | see what is below, as a list or a tree | `ls`, `tree`, views | to decide |
+  | act on many places at once, and see what is selected | `workon` | to decide |
+  | discover what they can run here, and how | `help`, `help COMMAND`, completion | the grouped menu (D61) |
+  | learn the techniques | `guide` | to decide |
+  | read health, explain problems, query many places | `status`, `explain`, `get`, `query` | to decide |
+  | look at an object | `describe`, `yaml`, `env`, `decode`, `events` | to decide |
+  | read and follow logs | `logs` | the logs tab |
+  | get into a container | `shell`, `exec` | a terminal tab |
+  | reach a port | `tunnel`, `tunnels` | to decide |
+  | change things, confirming in protected environments | `restart`, `scale`, `trigger`, the name typed | to decide |
+  | use kubectl and Helm, with pipes and scope | `k`, `helm` and their shells | consoles (D61) |
+  | use a team's tools and CLIs (`psql`, `redis-cli`) | plugin commands, `ctx.lines`, `ctx.attach` | consoles and terminal tabs (D61) |
+  | answer questions commands ask | prompts | dialogs (D61) |
+  | take output elsewhere | `-o json`, `-o yaml`, copying from the terminal | to decide |
+  | repeat what they did | history | to decide |
+  | log in again | `login` | to decide |
+  | refresh what they see | `reload` | refresh (D55) |
+  | leave | `exit`, Ctrl-D | to decide |
 
 ## A1. The layer between commands and front-ends (D61)
 
@@ -132,7 +156,7 @@ Its parts move: the running list into A3 (the work area holds what runs), termin
 ## A4. Consoles and terminal programs (D61)
 
 - [ ] A console: a tab with a prompt, scoped to where you are and following you, history and completion; kubectl and Helm as built-in consoles (pipes, scope shown, changes confirmed)
-- [ ] Plugin consoles (`ctx.lines` today; a way for a plugin to expose a CLI as a console) and custom consoles from `bcome-eks.yml`
+- [ ] Plugin consoles: a plugin exposing a CLI (`psql`, `redis-cli`), line by line (`ctx.lines`) or as the real program in a terminal tab
 - [ ] A terminal tab: an embedded terminal for `exec -it`, `psql`, `kubectl edit` and plugin `ui="terminal"`; an iTerm2 split as an option; stepping aside only as a last resort
 
 ## A5. Retire the shell (D61)
