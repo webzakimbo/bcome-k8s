@@ -130,3 +130,113 @@ class TestNoPrompts:
         t = tools(project_dir)
         with pytest.raises(UsageError, match="An agent can't answer a prompt"):
             t.session().ask("Which one? ")
+
+
+PLUGINS = """
+from bcome.plugins import Param, command
+
+
+@command("api", "List a service's routes", kind="svc", mcp=True)
+def api(ctx):
+    ctx.out(f"routes of {ctx.node.segment}: GET /orders")
+
+
+@command("orders", "Look up an order", kind="svc", mcp=True, params=[
+    Param("id", "Order id", positional=True), Param("verbose", "More", flag=True),
+    Param("limit", "How many", type=int, short="-n"), Param("view", "Shape", choices=("short", "long"))])
+def orders(ctx):
+    ctx.out(f"order {ctx.args['id']} verbose={ctx.args['verbose']} limit={ctx.args['limit']} view={ctx.args['view']}")
+
+
+@command("lookup", "key=value lookup", kind="svc", mcp=True)
+def lookup(ctx):
+    ctx.out(f"values {sorted(ctx.values.items())}")
+
+
+@command("tokens", "Show a token", kind="svc", mcp=True, sensitive=True)
+def tokens(ctx):
+    ctx.out("token abc")
+
+
+@command("chatty", "Not for agents", kind="svc")
+def chatty(ctx):
+    ctx.out("hello")
+
+
+@command("asks", "Asks a question", kind="svc", mcp=True)
+def asks(ctx):
+    ctx.ask("Which one? ")
+
+
+@command("attaches", "Takes the terminal", kind="svc", mcp=True)
+def attaches(ctx):
+    ctx.attach(["exec", "-it", "x", "--", "sh"])
+"""
+
+
+def with_plugins(project_dir: Path, settings: str = "mcp:\n  environments: [dev]\n",
+                 body: str = PLUGINS) -> AgentTools:
+    from bcome.plugins import load_plugins
+    (project_dir / "bcome" / "plugins").mkdir(exist_ok=True)
+    (project_dir / "bcome" / "plugins" / "agents.py").write_text(body)
+    (project_dir / "bcome" / "bcome-eks.yml").write_text(settings)
+    table = build_table()
+    assert load_plugins(project_dir / "bcome" / "plugins", table) == []
+    fake = cluster_backend()
+    return AgentTools(load_project(project_dir), table, backend_factory=lambda cluster: fake)
+
+
+class TestPluginCommands:
+    def test_only_commands_that_opt_in_are_served(self, project_dir: Path) -> None:
+        names = [s.name for s in with_plugins(project_dir).specs()]
+        assert names[:5] == ["find", "get", "query", "status", "explain"]
+        assert {"api", "orders", "lookup", "asks", "attaches"} <= set(names)
+        assert "chatty" not in names and "tokens" not in names
+
+    def test_sensitive_ones_only_when_the_project_allows(self, project_dir: Path) -> None:
+        names = [s.name for s in with_plugins(project_dir, "mcp:\n  environments: [dev]\n  sensitive: true\n").specs()]
+        assert "tokens" in names
+
+    def test_a_schema_from_the_commands_params(self, project_dir: Path) -> None:
+        spec = next(s for s in with_plugins(project_dir).specs() if s.name == "orders")
+        props = spec.input_schema["properties"]
+        assert spec.input_schema["required"] == ["path", "id"]
+        assert (props["id"]["type"], props["verbose"]["type"], props["limit"]["type"]) == ("string", "boolean", "integer")
+        assert props["view"]["enum"] == ["short", "long"]
+        assert "a svc" in spec.description
+
+    def test_running_one_returns_what_it_prints(self, project_dir: Path) -> None:
+        t = with_plugins(project_dir)
+        assert t.call("api", {"path": "/dev/shop/svc/checkout"}) == {
+            "path": "/dev/shop/svc/checkout", "command": "api", "output": "routes of checkout: GET /orders"}
+        out = t.call("orders", {"path": "/dev/shop/svc/checkout", "id": "42", "verbose": True, "limit": 3,
+                                "view": "long"})["output"]
+        assert out == "order 42 verbose=True limit=3 view=long"
+
+    def test_key_value_arguments(self, project_dir: Path) -> None:
+        t = with_plugins(project_dir)
+        spec = next(s for s in t.specs() if s.name == "lookup")
+        assert spec.input_schema["properties"]["values"]["type"] == "object"
+        out = t.call("lookup", {"path": "/dev/shop/svc/checkout", "values": {"a": "1", "b": "x y"}})["output"]
+        assert out == "values [('a', '1'), ('b', 'x y')]"
+
+    def test_where_it_doesnt_apply(self, project_dir: Path) -> None:
+        with pytest.raises(UsageError, match="doesn't apply"):
+            with_plugins(project_dir).call("api", {"path": "/dev/shop/deploy/checkout"})
+
+    def test_prompts_and_the_terminal_are_refused(self, project_dir: Path) -> None:
+        t = with_plugins(project_dir)
+        with pytest.raises(UsageError, match="An agent can't answer a prompt"):
+            t.call("asks", {"path": "/dev/shop/svc/checkout"})
+        with pytest.raises(UsageError, match="needs a terminal"):
+            t.call("attaches", {"path": "/dev/shop/svc/checkout"})
+
+    def test_a_command_that_writes_cant_opt_in(self, project_dir: Path) -> None:
+        from bcome.plugins import load_plugins
+        body = ("from bcome.plugins import command\n\n@command('bump', kind='deploy', mcp=True, writes=True)\n"
+                "def bump(ctx):\n    pass\n")
+        (project_dir / "bcome" / "plugins").mkdir(exist_ok=True)
+        (project_dir / "bcome" / "plugins" / "w.py").write_text(body)
+        errors = load_plugins(project_dir / "bcome" / "plugins", build_table())
+        assert any("mcp=True is for commands that only read" in e.message for e in errors)
+

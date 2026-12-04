@@ -60,6 +60,7 @@ class Session:
         self._confirmed: set[str] = set()  # protected clusters already confirmed for the running command
         self.tunnels = Tunnels(now=self._now)  # port-forwards this process holds (D40)
         self.holds_tunnels = False  # True in the shell: `tunnel` runs in the background instead of the foreground
+        self.agent = False  # True when an agent drives it through `bcome mcp`: no terminal, no prompts (D48)
 
     def close(self) -> None:
         """Stop what this session holds, saying so. Called when the shell or the CLI ends."""
@@ -410,6 +411,8 @@ class Session:
 
         `pipeline` is a local shell command line that the tool's output is piped through.
         """
+        if self.agent:
+            raise UsageError("This command needs a terminal, which an agent doesn't have")
         cluster = node.cluster_node
         assert cluster is not None
         namespace = node.namespace_node

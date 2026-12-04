@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any, Callable, Sequence
 
 from bcome.commands import builtin
-from bcome.commands.table import CommandTable
+from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig, Project
 from bcome.errors import ConfigError, UsageError
 from bcome.fields import compile_fields, value
@@ -114,12 +114,36 @@ class AgentTools:
                      f"{', and the last log lines of failing containers' if self.sensitive else ''}. "
                      f"{served} {PATHS}",
                      _schema({"path": _STRING}, ["path"])),
+            *[self._plugin_spec(name, registrations, served) for name, registrations in self._plugins().items()],
         ]
+
+    def _plugins(self) -> dict[str, list[Command]]:
+        """The plugin commands served (D49): those that opted in, the sensitive ones only when allowed."""
+        found: dict[str, list[Command]] = {}
+        for command in self.table.commands():
+            if command.mcp and (self.sensitive or not command.sensitive):
+                found.setdefault(command.name, []).append(command)
+        return found
+
+    def _plugin_spec(self, name: str, registrations: list[Command], served: str) -> ToolSpec:
+        first = registrations[0]
+        properties: dict[str, Any] = {"path": {**_STRING, "description": "Where to run it"}}
+        required = ["path"]
+        for p in first.params:
+            properties[p.name] = {**_param_schema(p), "description": p.help}
+            if p.positional and not p.optional and not p.rest:
+                required.append(p.name)
+        where = " or ".join(dict.fromkeys(c.where for c in registrations))
+        return ToolSpec(name, first.summary or name,
+                        f"{first.summary}. A command of this project's, run at {where}; returns what it prints. "
+                        f"{served} {PATHS}", _schema(properties, required))
 
     def session(self) -> Session:
         """A fresh session for one call: nothing from one call (place, selection) leaks into the next."""
-        return Session(self.root, make_console(file=io.StringIO()), self.table, ask=_no_prompt,
-                       now=self._now)
+        session = Session(self.root, make_console(file=io.StringIO()), self.table, ask=_no_prompt,
+                          now=self._now)
+        session.agent = True
+        return session
 
     def call(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         specs = {s.name: s for s in self.specs()}
@@ -128,7 +152,37 @@ class AgentTools:
         args = _checked(specs[name].input_schema, arguments or {})
         with self._lock:
             self.root.reload()  # every call reads the cluster afresh
+            if name in self._plugins():
+                return self._plugin(name, args)
             return getattr(self, f"_{name}")(self.session(), args)
+
+    def _plugin(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Run a plugin command through the command table, as the shell would, and return what it printed."""
+        out, err = io.StringIO(), io.StringIO()
+        session = Session(self.root, make_console(file=out), self.table, ask=_no_prompt, now=self._now,
+                          err=make_console(file=err))
+        session.agent = True
+        node = session.resolve(args["path"])
+        session.cwd = node
+        command = self._plugins()[name][0]
+        options: list[str] = []
+        positionals: list[str] = []
+        for p in command.params:
+            given = args.get(p.name)
+            if given is None or given is False:
+                continue
+            if p.rest:
+                positionals += [f"{k}={v}" for k, v in given.items()] if isinstance(given, dict) else list(given)
+            elif p.positional:
+                positionals.append(str(given))
+            elif p.flag:
+                options.append(p.long)
+            else:
+                options += [p.long, str(given)]
+        session.run_argv([name, *options, *positionals])
+        if session.last_exit != 0:
+            raise UsageError(err.getvalue().strip() or f"'{name}' failed")
+        return {"path": node.path, "command": name, "output": out.getvalue().rstrip("\n")}
 
     def _find(self, session: Session, args: dict[str, Any]) -> dict[str, Any]:
         node = session.resolve(args.get("path") or "/")
@@ -196,6 +250,21 @@ def _hide_env(value: Any) -> None:
             _hide_env(item)
 
 
+def _param_schema(p: Param) -> dict[str, Any]:
+    """A plugin parameter as JSON Schema (D49)."""
+    if p.rest and p.name == "values":  # VALUES: key=value words
+        return {"type": "object", "additionalProperties": {"type": "string"}}
+    if p.rest:
+        return {"type": "array", "items": {"type": "string"}}
+    if p.flag:
+        return {"type": "boolean"}
+    if p.choices:
+        return {"type": "string", "enum": list(p.choices)}
+    if p.type is int:
+        return {"type": "integer"}
+    return {"type": "string"}
+
+
 def _ancestors(key: str) -> list[str]:
     parts = key.split(":")
     return [":".join(parts[:i]) for i in range(1, len(parts))]
@@ -214,6 +283,12 @@ def _checked(schema: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any
         kind = properties[key]["type"]
         if kind == "string" and not isinstance(given, str):
             raise UsageError(f"'{key}' must be a string")
+        if "enum" in properties[key] and given not in properties[key]["enum"]:
+            raise UsageError(f"'{key}' must be one of {', '.join(properties[key]['enum'])}")
+        if kind == "boolean" and not isinstance(given, bool):
+            raise UsageError(f"'{key}' must be true or false")
+        if kind == "object" and not (isinstance(given, dict) and all(isinstance(v, str) for v in given.values())):
+            raise UsageError(f"'{key}' must be an object of strings")
         if kind == "integer" and (not isinstance(given, int) or isinstance(given, bool) or given < 1):
             raise UsageError(f"'{key}' must be a whole number from 1")
         if kind == "array" and not (isinstance(given, list) and all(isinstance(v, str) for v in given)):

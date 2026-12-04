@@ -61,7 +61,7 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 
 - [x] The optional extra `bcome-eks[mcp]` on the official SDK's low-level server (`mcp==2.3.0`); `bcome mcp` without it stops with an install hint
 - [x] Serves the five tools as structured content
-- [ ] Plugin commands that opt in (`mcp=True`, read-only only)
+- [x] Plugin commands that opt in (`mcp=True`, read-only only; `sensitive=True`) (D49)
 - [x] `mcp:` in `bcome-eks.yml`: `environments` (none served when absent; the command line may only narrow), `sensitive` (log lines, env values, Secret values; off by default)
 - [x] No `k`/`helm` passthrough; `ask` raises a usage error, `attach` is refused; a fresh `Session` per call, worker threads, cancellation kills kubectl. Done in the tool core (`mcp_tools.py`, D48): five read-only tools, a fresh session per call, prompts refused; calls run in worker threads; cancelling a call doesn't yet stop its kubectl (it ends at kubectl's request timeout)
 - [x] `bcome --help` lists `bcome mcp`, a guide page (`10-agents.md`), tests with `FakeBackend`, the SDK's in-memory client and the real command over stdio

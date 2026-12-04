@@ -332,3 +332,13 @@ Decided on 4 December 2026, building M5 (plan.md).
 - **The SDK is imported only when serving,** from one module; without the extra, `bcome mcp` says how to add it (`pipx inject bcome-eks "mcp==2.3.0"`). The SDK is pinned exactly, as Textual will be (D38): its API changed a lot in 2026.
 - **Not yet:** cancelling a call doesn't stop the kubectl it is waiting on; the call ends at kubectl's own `request_timeout`. Plugin commands for agents (`mcp=True`) come next.
 
+## D49. Plugin commands for agents opt in
+
+Decided on 4 December 2026, completing D36's plan for plugins (M5).
+
+- **`@command(..., mcp=True)`** serves a plugin command as a tool of the same name. Opt-in, because a command written for a person may prompt, attach the terminal or print secrets. Only commands that only read may opt in: `mcp=True` with `writes=True` doesn't load, while the server is read-only.
+- **Its schema comes from its `Param`s,** and a call becomes argv for the command table's own parser, so a command behaves the same for an agent as in the shell: the same parsing, `applies`, error boundary. The agent adds a `path`; scoped registrations of one name are one tool whose description lists where each applies.
+- **What it prints is the answer.** Plugin output is text (rendered without colour, 240 columns, as when piped); a failure is a tool error with bcome's message and hint.
+- **No terminal, no prompts:** an agent's session refuses `ask` and `ctx.attach`, with hints saying what to do instead.
+- **`sensitive=True`** keeps a command off unless the project's `mcp: sensitive` is true.
+

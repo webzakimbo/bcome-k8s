@@ -78,6 +78,8 @@ class Command:
     per: str = "node"  # one of PER_LEVELS
     selection_note: str = ""  # how it uses a selection, when `many` alone doesn't say it
     changes: Callable[[dict[str, Any]], bool] | None = None  # whether these args change the cluster (beyond `writes`)
+    mcp: bool = False  # a plugin command served to agents by `bcome mcp` (D49)
+    sensitive: bool = False  # served only when the project's `mcp: sensitive` is true
 
     def __post_init__(self) -> None:
         if isinstance(self.many, str) and self.many not in MANY_MODES:

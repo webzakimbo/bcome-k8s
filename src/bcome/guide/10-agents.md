@@ -39,6 +39,20 @@ bcome enforces these itself; they don't depend on the agent or its client behavi
 - **No prompts.** A tool never asks a question; anything that would is refused with a hint.
 - **Fresh answers.** Every call reads the cluster again.
 
+## Your own commands
+
+A plugin command can be a tool too: mark it `mcp=True` (see [Plugins](08-plugins.md#command)). The agent gives a `path` and the command's own arguments by name; bcome runs it there as you would and returns what it printed. Only commands that only read can be served. A command that asks a question, or hands the terminal to kubectl (`ctx.attach`), fails with a hint when an agent runs it, so serve commands that print their answer. Mark one `sensitive=True` if its output holds secrets or text from inside the cluster.
+
+```python
+# bcome/plugins/routes.py
+from bcome.plugins import command
+
+
+@command("routes", "List a service's routes", kind="svc", mcp=True)
+def routes(ctx):
+    ctx.out(f"GET /{ctx.node.segment}")
+```
+
 ## Settings
 
 ```yaml

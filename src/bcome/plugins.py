@@ -127,13 +127,19 @@ def command(
     writes: bool = False,
     many: str = "each",
     per: str = "node",
+    mcp: bool = False,
+    sensitive: bool = False,
 ) -> Callable[[Callable[[Ctx], None]], Callable[[Ctx], None]]:
     """Register a plugin command. By default it takes key=value arguments, available as ctx.values.
 
     `many` says what it does with a `workon` selection: "each" (default: once per target), "together"
     (once, with every target in ctx.targets), "one" (refuse) or "ignore" (run where the user is).
     `per` takes each target at its own level ("node"), or at its namespace or cluster, once each.
+    `mcp=True` serves it to agents through `bcome mcp` (read-only commands only); `sensitive=True` only
+    when the project's `mcp: sensitive` is true, for output that holds secrets or text from the cluster.
     """
+    if mcp and writes:
+        raise ValueError(f"mcp=True is for commands that only read; '{name}' writes")
     if many not in MANY_MODES:
         raise ValueError(f"many must be one of {', '.join(MANY_MODES)}, not {many!r}")
     if per not in PER_LEVELS:
@@ -148,6 +154,7 @@ def command(
             name, summary or (doc[0] if doc else ""), group, handler,
             params=tuple(params) if params is not None else (VALUES,),
             applies=selector.matches, writes=writes, scoped=True, where=selector.describe(), many=many, per=per,
+            mcp=mcp, sensitive=sensitive,
         ))
         return fn
     return decorator
@@ -326,6 +333,9 @@ class Ctx:
 
     def attach(self, args: list[str], namespace: str | None = None) -> int:
         """Run kubectl on the terminal (exec -it, logs -f, …) until it exits; returns its exit code."""
+        if getattr(self.session, "agent", False):
+            raise UsageError("This command needs a terminal, which an agent doesn't have",
+                             hint="Serve agents commands that print their answer instead of attaching.")
         return int(self.backend.interactive(args, namespace=namespace or self.namespace))
 
     def aws(self, args: list[str], parse: bool = True) -> Any:

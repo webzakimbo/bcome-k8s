@@ -34,7 +34,7 @@ dev store ❯ hello
 ```text
 command(name, summary="", group="Plugins", *,
         env=None, namespace=None, kind=None, named=None, labels=None,
-        params=None, writes=False)
+        params=None, writes=False, many="each", per="node", mcp=False, sensitive=False)
 ```
 
 | Argument | Meaning |
@@ -50,6 +50,8 @@ command(name, summary="", group="Plugins", *,
 | `params` | the command's arguments; see below. Default: any number of `key=value` words |
 | `writes` | `True` if it changes things: bcome then asks for confirmation in protected environments before calling you |
 | `many` | what the command does with a [`workon` selection](06-commands.md#working-on-a-selection) when run with no path: `"each"` (the default: bcome calls you once per selected target, with `ctx.node` set to it), `"together"` (bcome calls you once, and `ctx.targets` holds every target), `"one"` (refused while a selection is set) or `"ignore"` (run where the user is) |
+| `mcp` | `True` serves the command to AI agents through [`bcome mcp`](10-agents.md#your-own-commands), as a tool of the same name. Only for commands that only read: `writes=True` with `mcp=True` doesn't load |
+| `sensitive` | with `mcp=True`: served only when the project's `mcp: sensitive` is true. Set it when the output holds secrets or text from inside the cluster (log lines, messages) |
 | `per` | the level each selected target is taken at: `"node"` (default), `"namespace"` or `"cluster"`, each once. A command that queries a whole namespace or environment sets this so it isn't run twice for two things in the same place |
 
 `help` lists a plugin command only where these match, under its `group`, and `help NAME` says where that is (for example `where: a svc, in namespace store`).
