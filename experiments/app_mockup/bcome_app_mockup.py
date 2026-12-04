@@ -33,7 +33,7 @@ from textual.binding import Binding  # noqa: E402
 from textual.containers import Horizontal, Vertical, VerticalScroll  # noqa: E402
 from textual.screen import ModalScreen  # noqa: E402
 from textual.widgets import (  # noqa: E402
-    DataTable, Input, MarkdownViewer, OptionList, RichLog, Select, Static, Switch, TabbedContent, TabPane, Tree,
+    DataTable, Input, Markdown, OptionList, RichLog, Select, Static, Switch, TabbedContent, TabPane, Tree,
 )
 from textual.widgets.option_list import Option  # noqa: E402
 
@@ -1261,9 +1261,16 @@ class BcomeApp(App[None]):
         self.draw_top()
 
     def cmd_guide(self, values: dict[str, Any], targets: list[Node], line: str) -> None:
-        viewer = MarkdownViewer(show_table_of_contents=False)
-        self.add_tab("guide", viewer, "guide", "the guide")
-        self.call_after_refresh(lambda: self.run_worker(viewer.go(GUIDE / "README.md")))
+        page = Markdown((GUIDE / "README.md").read_text(), open_links=False, classes="guide")
+        self.add_tab("guide", VerticalScroll(page), "guide", "the guide")
+
+    @on(Markdown.LinkClicked, ".guide")
+    def guide_link(self, event: Markdown.LinkClicked) -> None:
+        """A link between guide pages opens the page in the same tab."""
+        target = GUIDE / event.href.split("#")[0]
+        if event.href.split("#")[0].endswith(".md") and target.is_file():
+            event.markdown.update(target.read_text())
+            event.markdown.parent.scroll_home(animate=False)  # type: ignore[union-attr]
 
     def cmd_keys(self, values: dict[str, Any], targets: list[Node], line: str) -> None:
         self.push_screen(KeysScreen(self))
