@@ -8,3 +8,9 @@ dist/
 
 # private to each checkout: real environment names for the agent rule
 .kiro/steering/local.md
+
+# editor and OS files
+*.swp
+*.swo
+*~
+.DS_Store
