@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from rich.console import Console, RenderableType
 
 from bcome.errors import Aborted, BcomeError, NotFoundError, UsageError
-from bcome.selection import covers, resolve_many
+from bcome.selection import WORKERS, covers, resolve_many
 from bcome.tree import Node, resolve
 from bcome.ui import render
 from bcome.tunnels import Tunnels
@@ -234,7 +234,7 @@ class Session:
 
     def resolve_selection(self) -> list[Node]:
         """The nodes the selection matches now. Places that can't be read are reported, and the rest returned."""
-        nodes, problems = resolve_many(self.root, self.selection)
+        nodes, problems = resolve_many(self.root, self.selection, workers=WORKERS)
         self.selection_count = len(nodes)
         for where, exc in problems:
             self.report(render.error(type(exc)(f"{where}: {exc.message}", hint=exc.hint)))

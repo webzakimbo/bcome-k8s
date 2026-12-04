@@ -402,3 +402,13 @@ class TestPlugins:
         s = PluginSession(tmp_path, {"store": [service("a"), service("b")]})
         s.workon("/dev/store/svc/*")
         assert s.session.selection == ["/dev/store/svc/*"]
+
+
+class TestResolveInParallel:
+    def test_the_same_nodes_and_problems_in_the_same_order(self, h: Harness) -> None:
+        from bcome.selection import resolve_many
+        patterns = ["/*/shop/po/*", "/*/kong", "/prod/shop/deploy/checkout"]
+        one = resolve_many(h.session.root, patterns)
+        many = resolve_many(h.session.root, patterns, workers=4)
+        assert [n.path for n in one[0]] == [n.path for n in many[0]] and one[1] == many[1] == []
+

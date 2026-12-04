@@ -7,6 +7,7 @@ every rollout: resolving at each use keeps the selection current.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 from typing import Literal
 
@@ -41,28 +42,35 @@ def _segments(path: str) -> list[str]:
     return [p for p in path.split("/") if p]
 
 
-def resolve_many(root: Node, patterns: list[str]) -> tuple[list[Node], list[Problem]]:
+WORKERS = 8  # places read at the same time when resolving patterns
+
+
+def resolve_many(root: Node, patterns: list[str], workers: int = 1) -> tuple[list[Node], list[Problem]]:
     """Every node the patterns match, in pattern order and once each, and the places that couldn't be read.
 
     A cluster that can't be reached is a problem for that branch only; the other branches still resolve.
+    With `workers` > 1 the places of each segment are expanded in parallel (each may be a kubectl call).
     """
     found: dict[str, Node] = {}
     problems: list[Problem] = []
     for pattern in patterns:
         frontier = [root]
         for segment in _segments(pattern):
-            following: list[Node] = []
-            for node in frontier:
+            def expand(node: Node, segment: str = segment) -> tuple[list[Node], Problem | None]:
                 try:
                     if has_glob(segment):
-                        following += [c for c in node.children() if fnmatchcase(c.segment, segment)]
-                    else:
-                        child = node.child(segment)
-                        if child is not None:
-                            following.append(child)
+                        return [c for c in node.children() if fnmatchcase(c.segment, segment)], None
+                    child = node.child(segment)
+                    return ([child] if child is not None else []), None
                 except BcomeError as exc:
-                    problems.append((node.path, exc))
-            frontier = following
+                    return [], (node.path, exc)
+            if workers > 1 and len(frontier) > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    results = list(pool.map(expand, frontier))
+            else:
+                results = [expand(node) for node in frontier]
+            frontier = [n for nodes, _ in results for n in nodes]
+            problems += [problem for _, problem in results if problem is not None]
         for node in frontier:
             found.setdefault(node.path, node)
     return list(found.values()), problems

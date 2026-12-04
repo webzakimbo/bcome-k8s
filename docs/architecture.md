@@ -36,7 +36,7 @@ bcome [--root] [--debug] [PATH] [COMMAND ARGS…]          cli.py
 
 `workon` stores absolute path patterns in `Session.selection`; a segment may hold `*`, `?` or `[...]`. They are patterns, not nodes, so a selection survives pods being replaced: every use re-resolves them.
 
-- **Resolving:** `resolve_many(root, patterns)` walks one segment at a time, expanding globs against `children()`. A branch whose cluster can't be read becomes a problem for that branch; the other branches still resolve.
+- **Resolving:** `resolve_many(root, patterns, workers=1)` walks one segment at a time, expanding globs against `children()`; with `workers` the places of a segment are expanded in parallel (each may be a kubectl call), keeping their order. `workon`, `query` and `tree`'s pattern lookups use `WORKERS` (8). A branch whose cluster can't be read becomes a problem for that branch; the other branches still resolve.
 - **Navigation:** `Session.navigate` refuses a node unless `covers(selection, path)` says it is selected, above something selected, or below it. `covers` compares segments with `fnmatch`, so it never calls a cluster; `ls` and `tree` use it for their ● and ○ marks.
 - **Dispatch:** each `Command` declares `many` (`each`, `together`, `one`, `ignore`, or a function of its parsed args, as `k` uses) and `per` (`node`, `namespace`, `cluster`). `_run_on_selection` resolves the patterns, lifts each node to the `per` level and drops duplicates, picks the scoped plugin registration for each target, skips targets the command doesn't apply to, and puts protected environments last.
 - **Changes:** when `writes` is set, or `changes(args)` says so (`k` and `helm` classify their command line), `_confirm_all` asks once per protected cluster before anything runs, and `confirm_write` skips clusters already confirmed for this command.
@@ -120,6 +120,8 @@ The CLI half of D36's "I want to know something specific" (D47).
 
 - **Fields** (`fields.py`): `compile_field` turns a word into a `Field`: one of bcome's own (`BCOME_FIELDS`: path, name, kind, namespace, env, status, health, reason, since, age), or JSONPath, accepted as kubectl writes it (`.spec.replicas`, `{.metadata.labels}`, `$.x`) and parsed by jsonpath-ng without the leading `$.`. A bad one is a `UsageError` naming the choices. `value(field, subject, now)` reads it from a `Subject` (an object or a container, with its path and status): one match is the value, several a list, none `None`.
 - **`get PATH [FIELDS…]`** (`cmd_get`): no fields gives `_raw_of(node)` (Kubernetes' fields plus `bcome`) as YAML or JSON; one field prints just its value (a list one item per line), for scripts; several, or `-o`, a mapping. `_get_prepare` treats a first word that looks like a field as a field, so `get .spec.replicas` works here.
+
+- **`query PATTERN [FIELDS…]`** (`_query_data`): the pattern is made absolute from where you are (`selection.absolute`) and resolved with `resolve_many(..., workers=TREE_WORKERS)`; a kind list stands for its objects; each object or container becomes a row of `path` and the fields (`status` by default). Branches that can't be read are listed, the rest still answer.
 
 ## Status (`findings.py`, `cmd_status`)
 

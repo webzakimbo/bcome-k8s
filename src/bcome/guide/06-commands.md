@@ -20,6 +20,7 @@
 | Command | Where | What it does |
 |---|---|---|
 | `status [PATH] [-o {json,yaml}]` | anywhere | what isn't OK at and below a place, worst first: broken before degraded, the longest-standing first. Each problem has its path (where to look next), how long it has lasted and its reason code. From `/` or an environment it reads every namespace below, in parallel; an environment that can't be read is named and the rest are still checked. What counts as a problem can be tuned in [settings](04-settings.md#status), and plugins can add their own findings with [`@check`](08-plugins.md#check). `-o` gives the findings as data |
+| `query PATTERN [FIELDS...] [-o {json,yaml}]` | anywhere | one row per object or container a pattern matches, across environments, with the fields asked for (as for `get`; `status` if none). Patterns are `workon`'s: relative or absolute, `*` matches within one segment, a kind list gives its objects. `query '/*/store/deploy/catalog-api' .spec.template.spec.containers[*].image` shows the image in every environment at once. A place that can't be read is named and the rest still answer. `-o` gives the rows as data |
 | `get [PATH] [FIELDS...] [-o {json,yaml}]` | a resource or container | the object as data (YAML, or JSON with `-o json`), with bcome's path and status under `bcome`; or only the fields asked for. A field is one of bcome's (`path`, `name`, `kind`, `namespace`, `env`, `status`, `health`, `reason`, `since`, `age`) or JSONPath into the object as kubectl writes it (`.spec.replicas`, `{.metadata.labels}`, `.spec.containers[*].image`). One field prints just its value, for scripts: `bcome get prod/store/deploy/catalog-api .spec.replicas`; a list prints one item per line. Several fields, or `-o`, print a mapping. A match is the value, several a list, none `null` |
 | `explain [PATH] [-o {json,yaml}]` | a resource or container | everything about one thing, in one go: its status and how long, its conditions, a workload's rollout (ready, updated, available, revision, progress, images), its pods' containers (state, restarts, last exit), recent events about it and its pods, the last 20 log lines of containers that are failing (from the previous run when one has restarted), and what it is related to. The usual next step after `status`. `-o` gives the same as data |
 | `describe [PATH]` | a resource or container | `kubectl describe`. On a container, describes its pod |
@@ -85,7 +86,7 @@ dev shop [3 selected] ❯ workon --clear
 | runs once for each selected namespace, or environment | `k ARGS...`, `helm ARGS...` (namespace); `login` (environment) |
 | runs on all of them at once | `logs`, `tunnel` (one tunnel per pod), `status` (one report) |
 | is refused, because it needs one place | `shell`, and `k` or `helm` without arguments (the shells) |
-| ignores it | `ls`, `cd`, `go`, `find`, `tree`, `reload`, `help`, `workon`, `tunnels`, `exit` |
+| ignores it | `ls`, `cd`, `go`, `find`, `query`, `tree`, `reload`, `help`, `workon`, `tunnels`, `exit` |
 
 - **Targets a command doesn't apply to** are skipped, and the skipped paths are listed. If none apply, the command says so.
 - **Output** of each target comes under a `── /path ──` heading. `-o json|yaml` needs a single target.

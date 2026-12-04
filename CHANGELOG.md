@@ -10,6 +10,7 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 **Added**
 
+- `query PATTERN [FIELDS...]`: one row per object a `workon` pattern matches, across environments, with the fields asked for: `query '/*/shop/deploy/checkout' .spec.template.spec.containers[*].image` shows the image everywhere at once. Patterns (for `workon` too) now resolve in parallel.
 - `get [PATH] [FIELDS...]`: one object as data, or only the fields asked for: bcome's own (`status`, `reason`, `age`, …) or JSONPath as kubectl writes it (`.spec.replicas`). One field prints just its value: `bcome get prod/shop/deploy/checkout .spec.replicas`.
 - Options can now follow an optional list of words: `workon PATHS... --add` works as `workon --add PATHS...` does.
 - `find TERM [PATH]`: every match for part of a name, everywhere unless given a place, with its type and status, without going there. `--limit`, `-o json|yaml`. A project plugin named `find`, `get` or `query` no longer loads.

@@ -780,6 +780,56 @@ class TestGet:
         assert "isn't a field" in out and "JSONPath" in out
 
 
+class TestQuery:
+    """`query` gives one row per match of a pattern, across environments, with the fields asked for (D47)."""
+
+    IMAGES = ".spec.template.spec.containers[*].image"
+
+    def test_the_same_thing_in_every_environment(self, h: Harness) -> None:
+        data = json.loads(h.run(f"query '/*/shop/deploy/checkout' {self.IMAGES} -o json"))
+        assert data["rows"] == [
+            {"path": "/dev/shop/deploy/checkout", self.IMAGES: "registry.example/team/checkout:1.4.2"},
+            {"path": "/prod/shop/deploy/checkout", self.IMAGES: "registry.example/team/checkout:1.4.2"}]
+        assert data["unreadable"] == []
+
+    def test_status_when_no_field_is_given(self, h: Harness) -> None:
+        rows = json.loads(h.run("query '/prod/shop/po/*' -o json"))["rows"]
+        assert {"path": "/prod/shop/po/checkout-def", "status": "CrashLoopBackOff"} in rows
+
+    def test_relative_to_where_you_are(self, h: Harness) -> None:
+        h.run("cd prod/shop")
+        assert json.loads(h.run("query 'deploy/*' .spec.replicas -o json"))["rows"] == [
+            {"path": "/prod/shop/deploy/checkout", ".spec.replicas": 2}]
+
+    def test_a_kind_list_gives_its_objects(self, h: Harness) -> None:
+        rows = json.loads(h.run("query /prod/shop/svc name -o json"))["rows"]
+        assert rows == [{"path": "/prod/shop/svc/checkout", "name": "checkout"}]
+
+    def test_containers(self, h: Harness) -> None:
+        rows = json.loads(h.run("query '/prod/shop/po/checkout-*/app' .image -o json"))["rows"]
+        assert [r[".image"] for r in rows] == ["repo/app:1.0", "repo/app:1.0"]
+
+    def test_for_people(self, h: Harness) -> None:
+        out = h.run(f"query '/*/shop/deploy/checkout' {self.IMAGES} status")
+        assert "PATH" in out and self.IMAGES.upper() not in out and self.IMAGES in out
+        assert "/dev/shop/deploy/checkout" in out and "checkout:1.4.2" in out and "2 rows" in out
+
+    def test_nothing_matches(self, h: Harness) -> None:
+        assert "Nothing matches /prod/nope" in h.run("query /prod/nope")
+        assert json.loads(h.run("query /prod/nope -o json"))["rows"] == []
+
+    def test_a_branch_that_cant_be_read(self, h: Harness) -> None:
+        def unreadable() -> list[Any]:
+            raise KubectlError("cluster unreachable")
+        h.session.resolve("/dev").children = unreadable  # type: ignore[method-assign]
+        data = json.loads(h.run("query '/*/shop/deploy/checkout' name -o json"))
+        assert [r["path"] for r in data["rows"]] == ["/prod/shop/deploy/checkout"]
+        assert data["unreadable"] == [{"path": "/dev", "error": "cluster unreachable", "hint": ""}]
+
+    def test_a_broken_field(self, h: Harness) -> None:
+        assert "isn't a field" in h.run("query '/prod/shop/po/*' '.spec['")
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")

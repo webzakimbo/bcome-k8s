@@ -765,6 +765,55 @@ def cmd_find(session: Session, node: Node, args: dict[str, Any]) -> None:
     session.out(*out)
 
 
+def _query_data(session: Session, pattern: str, field_texts: list[str]) -> dict[str, Any]:
+    """One row per object (or container) a pattern matches, with the fields asked for (status by default)."""
+    fields = compile_fields(field_texts or ["status"])
+    wanted = absolute(session.cwd.path, pattern)
+    nodes, problems = resolve_many(session.root, [wanted], workers=TREE_WORKERS)
+    unreadable = dict(problems)
+    now = session.now()
+    rows = []
+    for node in nodes:
+        try:
+            targets = node.children() if isinstance(node, KindNode) else [node]
+        except BcomeError as exc:
+            unreadable[node.path] = exc
+            continue
+        for target in targets:
+            if isinstance(target, (ResourceNode, ContainerNode)):
+                subject = _subject(target)
+                rows.append({"path": target.path, **{f.text: value(f, subject, now) for f in fields}})
+    return {"pattern": wanted, "fields": [f.text for f in fields], "rows": rows,
+            "unreadable": [{"path": p, "error": e.message, "hint": e.hint} for p, e in sorted(unreadable.items())]}
+
+
+def _cell_text(item: Any) -> str:
+    if item is None:
+        return ""
+    if isinstance(item, list):
+        return ", ".join(_cell_text(i) for i in item)
+    if isinstance(item, dict):
+        return json.dumps(item, separators=(",", ":"))
+    return str(item)
+
+
+def cmd_query(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """One row per match of a `workon` pattern, across environments, with the fields asked for (D47)."""
+    data = _query_data(session, args["pattern"], args["fields"] or [])
+    if args["output"]:
+        _emit(session, data, args["output"])
+        return
+    for item in data["unreadable"]:
+        session.report(render.warning(f"Couldn't read {item['path']}: {item['error']}"))
+    if not data["rows"]:
+        session.out(render.info(f"Nothing matches {data['pattern']}."))
+        return
+    rows = [[Text(r["path"], "bc.key"), *[_cell_text(r[f]) for f in data["fields"]]] for r in data["rows"]]
+    count = len(data["rows"])
+    session.out(render.table(["PATH", *data["fields"]], rows),
+                render.info(f"    {count} row{'s' if count != 1 else ''}"))
+
+
 def _status_resources(session: Session, nodes: list[Node]) -> tuple[list[tuple[str, Resource]],
                                                                   dict[str, NamespaceNode], dict[str, BcomeError]]:
     """Every object `status` looks at from these places, by its canonical path; the namespaces read; and the
@@ -1635,7 +1684,7 @@ def cmd_workon(session: Session, node: Node, args: dict[str, Any]) -> None:
         session.selection = [p for p in session.selection if p not in patterns]
     elif patterns:
         for pattern in patterns:
-            found, problems = resolve_many(session.root, [pattern])
+            found, problems = resolve_many(session.root, [pattern], workers=TREE_WORKERS)
             if not found:
                 if problems:
                     raise problems[0][1]
@@ -1655,7 +1704,7 @@ def _show_selection(session: Session) -> None:
     rows: list[list[str | Text]] = []
     total: dict[str, Node] = {}
     for pattern in session.selection:
-        nodes, problems = resolve_many(session.root, [pattern])
+        nodes, problems = resolve_many(session.root, [pattern], workers=TREE_WORKERS)
         for where, exc in problems:
             session.report(render.error(type(exc)(f"{where}: {exc.message}", hint=exc.hint)))
         if not nodes:
@@ -1706,6 +1755,14 @@ def build_table() -> CommandTable:
                 aliases=("read",), applies=kinds("Secret"), where="a secret"),
         Command("status", "What isn't OK here and below, worst first", "Inspect", cmd_status, (PATH, OUTPUT),
                 many="together"),
+        Command("query", "One row per match of a pattern, across environments, with the fields asked for",
+                "Inspect", cmd_query, (
+                    Param("pattern", "Paths or a pattern, as workon takes them: * matches within one segment",
+                          positional=True, completes="path"),
+                    Param("fields", "bcome's fields (status, reason, age, …) or JSONPath (.spec.replicas)",
+                          positional=True, rest=True, optional=True),
+                    OUTPUT,
+                ), many="ignore"),
         Command("get", "One object as data, or only the fields asked for", "Inspect", cmd_get, (
             PATH,
             Param("fields", "bcome's fields (status, reason, age, …) or JSONPath (.spec.replicas)",

@@ -51,11 +51,11 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 - [x] `@check` for plugins: selector-scoped, gets a `Ctx`, returns findings; failures reported and skipped; testable with `bcome.testing`
 - [x] Where thresholds live: built-in defaults plus a `status:` key in `bcome-eks.yml` (`restarts`, `pending`, `ignore`) (D45). Repeated warning events come with `explain`
 
-## M4. `find`, `get` and `query` in the CLI (D36, step 3) (in progress, branch `m4-query`)
+## M4. `find`, `get` and `query` in the CLI (D36, step 3) (done, branch `m4-query`)
 
 - [x] `find TEXT`: names to paths, with kind and status, across environments (from `search.py`, without the jump)
 - [x] `get PATH [FIELDS]`: one object as data, optionally JSONPath fields
-- [ ] `query PATTERN FIELDS`: one row per match across paths, from `workon` patterns and JSONPath; unreadable branches reported per branch
+- [x] `query PATTERN FIELDS`: one row per match across paths, from `workon` patterns and JSONPath; unreadable branches reported per branch
 
 ## M5. `bcome mcp` (D36, step 4)
 
