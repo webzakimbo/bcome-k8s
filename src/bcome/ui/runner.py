@@ -88,8 +88,49 @@ def needs_terminal(session: object, place: Node, line: str) -> bool:
     return command.needs_terminal(args)
 
 
+class _Capture:
+    """The session pointed at a pane for one command, and put back afterwards. Holding `lock` while it is
+    applied keeps two commands from sharing the session; a panel's command lets go of both while it waits for
+    the user's next line (`pause`/`resume`), so other commands run meanwhile (D58)."""
+
+    def __init__(self, session: object, place: Node, console: object, ask: AskFn, stop: threading.Event | None,
+                 lock: threading.Lock, read_line: Callable[[str], str] | None) -> None:
+        self.session, self.place, self.console, self.ask = session, place, console, ask
+        self.stop, self.lock, self.read_line = stop, lock, read_line
+        self.saved: tuple[object, ...] = ()
+
+    def apply(self) -> None:
+        s = self.session
+        self.saved = (s.console, s.err, s.ask, s.cwd, s.previous, s.holds_tunnels)  # type: ignore[attr-defined]
+        s.console = s.err = self.console  # type: ignore[attr-defined]
+        s.ask, s.captured, s.holds_tunnels, s.stop = self.ask, True, True, self.stop  # type: ignore[attr-defined]
+        s.read_line = self._read if self.read_line is not None else None  # type: ignore[attr-defined]
+        s.cwd = self.place  # type: ignore[attr-defined]
+
+    def restore(self) -> Node:
+        s = self.session
+        here = s.cwd  # type: ignore[attr-defined]
+        s.console, s.err, s.ask, s.cwd, s.previous, s.holds_tunnels = self.saved  # type: ignore[attr-defined]
+        s.captured, s.stop, s.read_line = False, None, None  # type: ignore[attr-defined]
+        return here
+
+    def _read(self, prompt: str) -> str:
+        assert self.read_line is not None
+        self.place = self.restore()  # where the command had got to
+        self.lock.release()
+        try:
+            return self.read_line(prompt)
+        finally:
+            self.lock.acquire()
+            self.apply()
+
+
+_SESSION = threading.Lock()  # one command at a time in the session, whatever runs it
+
+
 def run_captured(session: object, place: Node, line: str, write: LineFn, ask: AskFn, width: int,
-                 stop: threading.Event | None = None, tool: Tool | None = None) -> Outcome:
+                 stop: threading.Event | None = None, tool: Tool | None = None, lock: threading.Lock | None = None,
+                 read_line: Callable[[str], str] | None = None) -> Outcome:
     """Run one command line at `place`, its output and errors as lines to `write`, prompts through `ask`.
     Setting `stop` ends what it streams (`ctrl+c` in `ui`). With `tool`, the line is one typed in that
     tool's pane, under the tool shell's rules (`\\` for bcome, pipes, confirmations; D57)."""
@@ -98,17 +139,15 @@ def run_captured(session: object, place: Node, line: str, write: LineFn, ask: As
     lines = _Lines(write)
     console = make_console(file=lines, width=width)  # type: ignore[arg-type]
     console._color_system = make_console(force_terminal=True)._color_system  # colour, without being a terminal
-    saved = (session.console, session.err, session.ask, session.cwd, session.previous, session.holds_tunnels)
-    session.console = session.err = console
-    session.ask, session.captured, session.holds_tunnels, session.stop = ask, True, True, stop
-    session.cwd = place
+    capture = _Capture(session, place, console, ask, stop, lock or _SESSION, read_line)
+    capture.lock.acquire()
+    capture.apply()
     try:
         going_on = _run(session, line, tool)
-        after = session.cwd
     finally:
         lines.close()
-        session.console, session.err, session.ask, session.cwd, session.previous, held = saved
-        session.holds_tunnels, session.captured, session.stop = held, False, None
+        after = capture.restore()
+        capture.lock.release()
     return Outcome(after, session.last_exit, leave=not going_on)
 
 
@@ -160,13 +199,15 @@ def _parsed(session: object, place: Node, line: str) -> tuple[object, dict] | No
 
 def surface_for(session: object, place: Node, line: str) -> str:
     """Where `ui` runs a line (D56, D57): "logs" (the logs pane, following), "kubectl" or "helm" (that tool's
-    pane), "terminal", or "output"."""
+    pane), "panel" (a plugin's full-height panel), "terminal", or "output"."""
     parsed = _parsed(session, place, line)
     if parsed is None:
         return "output"
     command, args = parsed
     if command.name == "logs" and not args.get("no_follow"):  # type: ignore[attr-defined]
         return "logs"
+    if command.panel:  # type: ignore[attr-defined]
+        return "panel"
     tool = TOOLS.get(command.name)  # type: ignore[attr-defined]
     if tool is not None:  # the tool's pane, unless the line wants a TTY
         return "terminal" if tool.wants_terminal(args.get("args") or []) else tool.name

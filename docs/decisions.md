@@ -418,3 +418,12 @@ Decided on 4 December 2026, building M7.
 - **Scope follows both ways:** a line runs at the page's place, so moving the page moves the pane's namespace, and `\cd` in the pane moves the page (the outcome's place, as for `:cd`). `\q` closes the pane.
 - **Not yet:** output linked to the tree (clicking a name in `get pods` output to go there), and remembering history per cluster across sessions; the pane keeps this session's lines.
 
+## D58. Plugin panels: a console written once, a full-height panel in `ui`
+
+Decided on 4 December 2026, building M7; the user asked for plugins (an RDS client) to have a full-height place in the interface, and D39 said plugins would declare it without writing Textual code.
+
+- **`@command(..., ui="panel")` and `ctx.lines(prompt)`:** a console-style command reads the user's lines with `ctx.lines` and prints with the usual `ctx` calls. In the shell the lines come from the prompt (`Session.ask`); in `ui` a panel opens beside a narrowed list (34 columns, the header hidden for height) with its own prompt (`Session.read_line`). Ending is the same everywhere: `\q`, `exit`, `quit`, Ctrl-D, or `x` closing the panel. The plugin doesn't know which it is in.
+- **The session is lent, not held:** a panel's command waits for its user most of the time, so it holds the session only while it handles a line. `runner._Capture` applies the pane's console, prompts and place, and a lock (`_SESSION`) keeps any two commands from sharing the session; while the command waits in `read_line`, the capture is undone and the lock released, so the page, other commands and refresh carry on. A line typed while another command runs waits for it.
+- **One panel at a time, bound to where it was opened.** A new panel command ends the one before (if it is waiting); closing a busy one ends it at its next line. Leaving `ui` ends it.
+- **Not yet:** a plugin choosing its panel's width or showing something other than text (tables and messages render as in the shell); several panels.
+

@@ -52,7 +52,7 @@ command(name, summary="", group="Plugins", *,
 | `many` | what the command does with a [`workon` selection](06-commands.md#working-on-a-selection) when run with no path: `"each"` (the default: bcome calls you once per selected target, with `ctx.node` set to it), `"together"` (bcome calls you once, and `ctx.targets` holds every target), `"one"` (refused while a selection is set) or `"ignore"` (run where the user is) |
 | `mcp` | `True` serves the command to AI agents through [`bcome mcp`](10-agents.md#your-own-commands), as a tool of the same name. Only for commands that only read: `writes=True` with `mcp=True` doesn't load |
 | `sensitive` | with `mcp=True`: served only when the project's `mcp: sensitive` is true. Set it when the output holds secrets or text from inside the cluster (log lines, messages) |
-| `ui` | how the [full-screen view](11-full-screen.md) runs it: `"pane"` (the default: its output in the output pane, `ctx.ask` and confirmations in a dialog) or `"terminal"` (the view steps aside and gives it the terminal). Set `"terminal"` when the command uses `ctx.attach` or starts a program that reads the keyboard, such as a database client |
+| `ui` | how the [full-screen view](11-full-screen.md) runs it: `"pane"` (the default: its output in the output pane, `ctx.ask` and confirmations in a dialog), `"panel"` (a full-height panel of its own beside the list, with a prompt for `ctx.lines`: a console, see [below](#a-console-in-a-panel)) or `"terminal"` (the view steps aside and gives it the terminal). Set `"terminal"` when the command uses `ctx.attach` or starts a program that reads the keyboard itself |
 | `per` | the level each selected target is taken at: `"node"` (default), `"namespace"` or `"cluster"`, each once. A command that queries a whole namespace or environment sets this so it isn't run twice for two things in the same place |
 
 `help` lists a plugin command only where these match, under its `group`, and `help NAME` says where that is (for example `where: a svc, in namespace store`).
@@ -133,6 +133,7 @@ def flag(ctx):
 |---|---|
 | `ctx.value(name, prompt=None, required=False, default=None, choices=())` | the `name=…` argument if given, otherwise asks. Blank answers give `default` (or `None`); `required` asks again |
 | `ctx.ask(prompt)` | ask a free-form question. Ctrl-C/Ctrl-D cancels the command cleanly |
+| `ctx.lines(prompt="> ")` | the lines the user types, one at a time, for a console-style command: `for line in ctx.lines("sql> "):`. Blank lines are skipped; it ends on `\q`, `exit`, `quit` or Ctrl-D. From the prompt in the shell; from the panel's prompt in the full-screen view with `ui="panel"` |
 | `ctx.confirm(action)` | in a protected environment, ask for its name; anything else cancels the command. Does nothing elsewhere. The answer is read from standard input, so a script can send it; a command that must only be run by a person should check `sys.stdin.isatty()` and raise `UsageError` first |
 
 **Cluster**
@@ -159,6 +160,26 @@ def flag(ctx):
 | `ctx.repeat(fn, label="Request")` | call `fn` under a "Request N" divider, then offer to run it again: Enter repeats, `q`, Ctrl-C or Ctrl-D stops |
 
 Text from clusters and HTTP responses is always shown as-is, never interpreted as formatting.
+
+## A console in a panel
+
+Some commands are conversations: a SQL console on a namespace's database, a cache client, an admin API you query again and again. Write them with `ctx.lines` and give them a panel:
+
+```python
+from bcome.plugins import command
+
+
+@command("sql", "Query this namespace's database", namespace="*", ui="panel")
+def sql(ctx):
+    pod = ctx.service("postgres-client")  # or wherever your client runs
+    ctx.info(f"{ctx.env}/{ctx.namespace}: one query per line, \\q to end")
+    for line in ctx.lines("sql> "):
+        ctx.out(ctx.kubectl(["exec", f"svc/{pod.name}", "--", "psql", "-c", line]))
+```
+
+In the shell, `sql` prints its banner and reads queries from the prompt until `\q`. In the full-screen view it opens a full-height panel beside a narrowed list, with its own prompt; everything it prints (`ctx.out`, `ctx.table`, `ctx.info`…) goes there. Between lines the page is yours: move around, run commands, follow logs; the panel stays where it was opened and waits. `x` closes it, which ends the command as `\q` would.
+
+Nothing in the plugin knows about the full-screen view: the same code serves both.
 
 ## Errors
 

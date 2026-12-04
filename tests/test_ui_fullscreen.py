@@ -767,3 +767,118 @@ class TestToolPane:
             return [app.focused is app.query_one("#tool-line"), app.theme, h.backend.captured_calls]
         (focused, theme, calls), _, _ = drive(h, "/prod/shop", steps)
         assert focused and theme == "bcome-dark" and [c[1] for c in calls] == [["get", "pods"], ["get", "svc"]]
+
+
+@pytest.fixture
+def hp(project_dir: Path) -> Harness:
+    """A harness whose project has a panel plugin: a SQL console (D58)."""
+    from bcome.plugins import load_plugins
+    from tests.test_ui_panel import SQL_PLUGIN
+    harness = Harness(project_dir, cluster_backend())
+    path = project_dir / "bcome" / "plugins"
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "sql.py").write_text(SQL_PLUGIN)
+    assert load_plugins(path, harness.session.table) == []
+    return harness
+
+
+def panel_text(app: NodePage) -> str:
+    from textual.widgets import RichLog
+    return "\n".join(strip.text for strip in app.query_one("#panel-out", RichLog).lines)
+
+
+async def open_sql(app: NodePage, pilot: Any) -> None:
+    app.run_line("sql")
+    await until(pilot, lambda: app.panel_state == "waiting")
+
+
+class TestPanel:
+    """A plugin's `ui="panel"`: full height beside a narrowed list, its own prompt, the page still usable."""
+
+    def test_it_opens_full_height_at_its_prompt(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await open_sql(app, pilot)
+            line = app.query_one("#panel-line")
+            return [app.query_one("#panel").has_class("shown"), app.query_one("#middle").has_class("with-panel"),
+                    app.query_one("#here").has_class("with-panel"), app.focused is line, line.placeholder,
+                    panel_text(app), text_of(app, "#panel-title")]
+        (shown, narrow, no_header, focused, placeholder, text, title), _, _ = drive(hp, "/prod/shop", steps)
+        assert shown and narrow and no_header and focused and placeholder.startswith("sql> ")
+        assert "connected to shop" in text and "SQL" in title and "/prod/shop" in title
+
+    def test_lines_go_to_the_plugin(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await open_sql(app, pilot)
+            await type_in(pilot, "select 1")
+            await pilot.press("enter")
+            await until(pilot, lambda: app.panel_state == "waiting" and "QUERY" in panel_text(app))
+            return [panel_text(app), app.focused is app.query_one("#panel-line")]
+        (text, focused), _, _ = drive(hp, "/prod/shop", steps)
+        assert "❯ select 1" in text and "QUERY" in text and focused
+
+    def test_the_page_works_while_it_waits(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await open_sql(app, pilot)
+            app.run_line("help")
+            await settle(pilot, app)
+            await pilot.press("escape")  # the panel's prompt hands the cursor to the list
+            await pilot.press("escape")  # and the list goes up
+            await pilot.pause(0.3)
+            return [output_of(app), app.place.path, app.panel_state]
+        (output, place, state), _, _ = drive(hp, "/prod/shop", steps)
+        assert "❯ help" in output and place == "/prod" and state == "waiting"
+
+    def test_backslash_q_ends_it(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[str]:
+            await open_sql(app, pilot)
+            app.submit_panel_line("\\q")
+            await until(pilot, lambda: app.panel_state == "ended")
+            return [panel_text(app), text_of(app, "#panel-title")]
+        (text, title), _, _ = drive(hp, "/prod/shop", steps)
+        assert "bye" in text and "ended" in title
+
+    def test_x_closes_it_and_ends_the_command(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await open_sql(app, pilot)
+            await pilot.press("escape")
+            await pilot.press("x")
+            await until(pilot, lambda: app.panel_state == "ended")
+            return [app.query_one("#panel").has_class("shown"), app.query_one("#middle").has_class("with-panel"),
+                    app.panel_state]
+        (shown, narrow, state), _, _ = drive(hp, "/prod/shop", steps)
+        assert not shown and not narrow and state == "ended"
+
+    def test_leaving_ends_it(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> None:
+            await open_sql(app, pilot)
+            await pilot.press("escape", "q")
+        _, _, app = drive(hp, "/prod/shop", steps)
+        assert not app.is_running
+        import time
+        for _ in range(50):
+            if not hp.session.captured:
+                break
+            time.sleep(0.05)
+        assert not hp.session.captured
+
+    def test_closing_it_while_it_works_ends_it_at_its_next_line(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await open_sql(app, pilot)
+            app.submit_panel_line("select 1")  # busy now
+            app.close_panel()
+            await until(pilot, lambda: app.panel_state == "ended")
+            return [app.panel_state, app.query_one("#panel-line").has_class("shown"),
+                    app.focused is app.query_one("#panel-line")]
+        (state, shown, focused), _, _ = drive(hp, "/prod/shop", steps)
+        assert state == "ended" and not shown and not focused
+
+    def test_after_it_ends_the_keys_are_the_pages_again(self, hp: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> None:
+            await open_sql(app, pilot)
+            await type_in(pilot, "\\q")
+            await pilot.press("enter")
+            await until(pilot, lambda: app.panel_state == "ended")
+            await pilot.press("q")
+            await pilot.pause(0.2)
+        _, _, app = drive(hp, "/prod/shop", steps)
+        assert not app.is_running

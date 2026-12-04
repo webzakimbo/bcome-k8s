@@ -113,7 +113,7 @@ class Selector:
         return True
 
 
-UI_MODES = ("pane", "terminal")  # how `bcome ui` runs a plugin command (D54)
+UI_MODES = ("pane", "panel", "terminal")  # how `bcome ui` runs a plugin command (D54, D58)
 
 
 def command(
@@ -142,7 +142,8 @@ def command(
     `mcp=True` serves it to agents through `bcome mcp` (read-only commands only); `sensitive=True` only
     when the project's `mcp: sensitive` is true, for output that holds secrets or text from the cluster.
     `ui` says how `bcome ui` runs it: "pane" (default: its output in the page's output pane, questions in a
-    dialog) or "terminal" (the page steps aside, for commands that use `ctx.attach` or another program's prompt).
+    dialog), "panel" (a full-height panel of its own, with a prompt for `ctx.lines`: consoles such as a SQL
+    client written as a plugin) or "terminal" (the page steps aside, for `ctx.attach` or another program).
     """
     if mcp and writes:
         raise ValueError(f"mcp=True is for commands that only read; '{name}' writes")
@@ -162,7 +163,7 @@ def command(
             name, summary or (doc[0] if doc else ""), group, handler,
             params=tuple(params) if params is not None else (VALUES,),
             applies=selector.matches, writes=writes, scoped=True, where=selector.describe(), many=many, per=per,
-            mcp=mcp, sensitive=sensitive, terminal=ui == "terminal",
+            mcp=mcp, sensitive=sensitive, terminal=ui == "terminal", panel=ui == "panel",
         ))
         return fn
     return decorator
@@ -299,6 +300,21 @@ class Ctx:
             return self.session.ask(prompt)
         except (EOFError, KeyboardInterrupt):
             raise Aborted("Cancelled.") from None
+
+    def lines(self, prompt: str = "> ") -> Iterator[str]:
+        """The lines the user types, one at a time, for a console-style command; blank lines are skipped.
+        Ends on `\\q`, `exit`, `quit` or Ctrl-D. In the shell they come from the prompt; in `bcome ui`, a
+        command declared with `ui="panel"` reads them from its panel's own prompt."""
+        read = getattr(self.session, "read_line", None) or self.session.ask
+        while True:
+            try:
+                line = read(prompt).strip()
+            except (EOFError, KeyboardInterrupt):
+                return
+            if line in ("\\q", "exit", "quit"):
+                return
+            if line:
+                yield line
 
     def value(
         self,

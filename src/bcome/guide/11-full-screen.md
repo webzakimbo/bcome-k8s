@@ -30,7 +30,7 @@ What is below is loaded in the background, so the screen never waits; a place th
 | `k` | open the kubectl pane, or go to its prompt (`\q` there closes it) |
 | `ctrl+c` | stop the command running into the output pane (what it streams) |
 | `p` | pause or resume the logs pane; what arrives meanwhile is counted, then shown |
-| `x` | stop following and close the logs pane |
+| `x` | close a plugin's panel (ending its command), or else stop following and close the logs pane |
 | `r` | read what is below again now (it also refreshes on its own: `ui: refresh` in settings) |
 | `t` | switch between light and dark |
 | `?` | list these keys |
@@ -56,6 +56,10 @@ Click a command in the bar, or type `:` and a command line, as you would in the 
 - `→` takes the suggested completion (verbs, kinds, names in the namespace); `↑` `↓` go through what you typed; `esc` goes back to the list, leaving the pane open; `\q` closes it.
 - `:k get pods` opens the pane and runs the line. A line that needs a TTY (`exec -it`, `edit`, `attach`) steps aside to the terminal and comes back on `enter`. `ctrl+c` stops a line that keeps going (`get pods -w`, `logs -f`).
 - One command runs at a time, in this pane or the output pane.
+
+## Plugin panels
+
+A plugin command made as a console (a SQL client, an admin API) opens a full-height panel when it runs here: the list narrows to a column of names beside it, and the panel has its own prompt for the command's lines. Between lines you can move, run commands and follow logs; the panel stays with the place it was opened at. `\q` in its prompt ends the command; `x` closes the panel and ends it too. Plugins choose this with `ui="panel"` (see [Plugins](08-plugins.md#a-console-in-a-panel)).
 
 ## Logs
 

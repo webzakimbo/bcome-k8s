@@ -329,6 +329,28 @@ class TestClusterAwsAttach:
         finally:
             del plugins._PENDING[before:]
 
+    def test_ui_panel_declares_a_full_height_panel(self) -> None:
+        from bcome import plugins
+        before = len(plugins._PENDING)
+        try:
+            command("sql", ui="panel")(lambda ctx: None)
+            (sql,) = plugins._PENDING[before:]
+            assert sql.panel and not sql.needs_terminal({})
+        finally:
+            del plugins._PENDING[before:]
+
+    def test_lines_reads_until_the_user_leaves(self, project_dir: Path) -> None:
+        h = Harness(project_dir, cluster_backend(), answers=["select 1", "", "   ", "  select 2 ", "\\q", "never"])
+        ctx = Ctx(h.session, h.session.resolve("/prod/shop"), {})
+        assert list(ctx.lines("sql> ")) == ["select 1", "select 2"] and h.prompts[0] == "sql> "
+
+    @pytest.mark.parametrize("last", ["exit", "quit"])
+    def test_lines_end_on_exit_or_quit_or_eof(self, project_dir: Path, last: str) -> None:
+        h = Harness(project_dir, cluster_backend(), answers=["a", last, "b"])
+        assert list(Ctx(h.session, h.session.resolve("/prod"), {}).lines()) == ["a"]
+        h = Harness(project_dir, cluster_backend(), answers=["a"])  # then EOF
+        assert list(Ctx(h.session, h.session.resolve("/prod"), {}).lines()) == ["a"]
+
     def test_kubectl_input_goes_to_stdin(self, h: Harness) -> None:
         ctx = Ctx(h.session, h.session.resolve("/prod/shop"), {})
         ctx.kubectl(["exec", "-i", "p", "--", "cat"], input="s3cr3t")

@@ -97,7 +97,7 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [ ] The kubectl pane: output linked to the tree (click a name to go there); history kept per cluster across sessions
 - [ ] The `:` command line through `Session.run_line`, the command log, `Ctrl-P` "go to"
 - [x] Logs in a pane (multi-pod streams, pause and "↓ N new"), following beside other commands; `ctrl+c` stops a streaming command (D56)
-- [~] Plugin surfaces: `@command(..., ui=)` with the default, `"panel"` and `"terminal"` (`"pane"` and `"terminal"` done, D54; `"panel"` to come)
+- [x] Plugin surfaces: `@command(..., ui=)` with the default, `"panel"` and `"terminal"` (D54, D58; `ctx.lines` for consoles)
 - [ ] `bcome.testing` opens `ui` over a project with `FakeBackend`; guide page; `help ui`
 
 ## M8. `ui`: the running list and splits (D40, D41)

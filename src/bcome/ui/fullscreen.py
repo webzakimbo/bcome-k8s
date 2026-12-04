@@ -7,6 +7,7 @@ that apply there in a bar. Loading what is below runs in a worker thread, so the
 from __future__ import annotations
 
 import asyncio
+import queue
 import threading
 import time
 from datetime import datetime, timezone
@@ -51,6 +52,16 @@ DataTable:focus { background-tint: $page 0%; }
 DataTable > .datatable--header { background: $page; color: $muted; text-style: bold; }
 #middle { height: 1fr; }
 #left { width: 1fr; }
+#middle.with-panel #left { width: 34; }
+#here.with-panel { display: none; }
+#middle.with-panel #side { width: 40%; }
+#panel { width: 1fr; display: none; margin: 1 1 0 0; }
+#panel.shown { display: block; }
+#panel-title { height: 1; background: $raised; padding: 0 1; }
+#panel-out { height: 1fr; background: $page; padding: 0 1; scrollbar-size-vertical: 1; }
+#panel-line { display: none; border: tall $border-blurred; background: $page; }
+#panel-line.shown { display: block; }
+#panel-line:focus { border: tall $border; }
 #side { width: 55%; display: none; margin: 1 1 0 0; }
 #side.shown { display: block; }
 #output { height: 1fr; display: none; background: $raised; padding: 0 1; scrollbar-size-vertical: 1; }
@@ -140,6 +151,15 @@ class ToolSuggester(Suggester):
         return value[:len(value) - len(current)] + found[0] if found else None
 
 
+class PanelLine(Input):
+    """A plugin panel's prompt, shown while its command waits for a line (`ctx.lines`). `esc` goes to the list."""
+
+    BINDINGS = [Binding("escape", "leave", "back to the list", priority=True)]
+
+    def action_leave(self) -> None:
+        self.app.query_one(DataTable).focus()
+
+
 class AskScreen(ModalScreen[str]):
     """A command's question (a protected environment's name, a choice), answered without leaving the page."""
 
@@ -222,6 +242,10 @@ class NodePage(App[Node]):
         self._log_state = ""  # following, paused, ended, stopped, or an error
         self._log_held: list[Text] = []  # what arrived while paused
         self.tool: Tool | None = None  # the tool whose pane is open: kubectl or helm (D57)
+        self.panel_state = ""  # a plugin's panel (D58): starting, waiting (for a line), busy, ended
+        self._panel_name = ""
+        self._panel_where = ""
+        self._panel_lines: queue.Queue[str | None] | None = None  # the lines typed, to the command's thread
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
         return dict(UI_ROLES["dark"])  # the stylesheet is read before a theme is chosen
@@ -236,6 +260,11 @@ class NodePage(App[Node]):
             with Vertical(id="left"):
                 yield Static(id="below-title")
                 yield DataTable(id="table", cursor_type="row", show_row_labels=False)
+            with Vertical(id="panel"):
+                yield Static(id="panel-title")
+                yield RichLog(id="panel-out", wrap=False, markup=False, highlight=False, auto_scroll=True,
+                              max_lines=LOG_LINES)
+                yield PanelLine(id="panel-line")
             with Vertical(id="side"):
                 yield RichLog(id="output", wrap=False, markup=False, highlight=False, auto_scroll=True)
                 with Vertical(id="logs-pane"):
@@ -335,7 +364,7 @@ class NodePage(App[Node]):
     def _typing(self) -> bool:
         """Whether the cursor is in a prompt that is showing."""
         focused = self.focused
-        return (isinstance(focused, CommandLine) and focused.has_class("shown")) or \
+        return (isinstance(focused, (CommandLine, PanelLine)) and focused.has_class("shown")) or \
             (isinstance(focused, ToolLine) and self.tool is not None)
 
     def _draw_title(self) -> None:
@@ -440,6 +469,11 @@ class NodePage(App[Node]):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if isinstance(event.input, ToolLine):
             self.on_input_submitted_tool(event)
+            return
+        if isinstance(event.input, PanelLine):
+            text = event.value
+            event.input.value = ""
+            self.submit_panel_line(text)
             return
         if not isinstance(event.input, CommandLine):
             return
@@ -558,6 +592,7 @@ class NodePage(App[Node]):
         self.query_one("#logs-title", Static).update(text)
 
     def on_unmount(self) -> None:
+        self._end_panel()  # a panel's command waiting for a line ends
         if self._log_stop is not None:
             self._log_stop.set()  # leaving the page stops what it follows
         self._stop_command.set()
@@ -573,6 +608,9 @@ class NodePage(App[Node]):
             return
         if surface in TOOLS_BY_NAME:
             self.open_tool(surface, tool_words(line))
+            return
+        if surface == "panel":
+            self.open_panel(line)
             return
         output = self.query_one("#output", RichLog)
         output.add_class("shown")
@@ -605,6 +643,111 @@ class NodePage(App[Node]):
         if stop.is_set():
             self.call_from_thread(output.write, Text("■ stopped", style=PALETTE["yellow"]))
         self.call_from_thread(self._finished, outcome, target, tool)
+
+    # ── a plugin's panel (D58) ──
+    def open_panel(self, line: str) -> None:
+        """Run a `ui="panel"` command in a full-height panel beside a narrowed list, ending any before it."""
+        if self.panel_state == "busy":
+            self.notify(f"Wait for {self._panel_name} to finish.", severity="warning")
+            return
+        self._end_panel()
+        lines: queue.Queue[str | None] = queue.Queue()
+        self._panel_lines, self._panel_name, self._panel_where = lines, line.split()[0], self.place.path
+        self.panel_state = "busy"
+        self.query_one("#panel-out", RichLog).clear()
+        self.query_one("#panel").add_class("shown")
+        for widget in ("#middle", "#here"):
+            self.query_one(widget).add_class("with-panel")
+        self._draw_panel_title()
+        width = max(40, self.size.width - 40)
+        self.run_worker(partial(self._run_panel, line, self.place, width, lines), thread=True, group="panel")
+
+    def _run_panel(self, line: str, place: Node, width: int, lines: queue.Queue[str | None]) -> None:
+        """In a worker thread for as long as the command runs; it holds the session only between lines."""
+        out = self.query_one("#panel-out", RichLog)
+
+        def call(*args: Any) -> Any:
+            try:
+                return self.call_from_thread(*args)
+            except RuntimeError:  # the page has closed
+                return None
+
+        def read_line(prompt: str) -> str:
+            call(self._panel_prompt, lines, prompt)
+            typed = lines.get()
+            if typed is None:
+                raise EOFError
+            return typed
+        outcome = run_captured(self.session, place, line, lambda text: call(out.write, Text.from_ansi(text)),
+                               lambda prompt: call(self._ask, prompt), width=width, read_line=read_line)
+        call(self._panel_finished, lines, outcome)
+
+    def _panel_prompt(self, lines: queue.Queue[str | None], prompt: str) -> None:
+        if lines is not self._panel_lines or not self.query_one("#panel").has_class("shown"):
+            lines.put(None)  # a panel already closed: end its command
+            return
+        self.panel_state = "waiting"
+        field = self.query_one(PanelLine)
+        field.placeholder = f"{prompt}  enter sends · \\q ends · esc back to the list"
+        field.add_class("shown")
+        self._draw_panel_title()
+        if not self._typing():
+            field.focus()
+
+    def submit_panel_line(self, text: str) -> None:
+        if self.panel_state != "waiting" or self._panel_lines is None:
+            return
+        self.query_one("#panel-out", RichLog).write(
+            Text.assemble(("❯ ", PALETTE["green"]), (text, f"bold {self.role('emph')}")))
+        self.panel_state = "busy"
+        self._draw_panel_title()
+        self._panel_lines.put(text)
+
+    def _panel_finished(self, lines: queue.Queue[str | None], outcome: Outcome) -> None:
+        if lines is not self._panel_lines:
+            return
+        self.panel_state = "ended"
+        field = self.query_one(PanelLine)
+        field.remove_class("shown")
+        if self.focused is field:
+            self.query_one(DataTable).focus()  # a hidden prompt keeps no keys
+        out = self.query_one("#panel-out", RichLog)
+        if outcome.exit:
+            out.write(Text(f"✗ exit status {outcome.exit}", style=PALETTE["red"]))
+        self._draw_panel_title()
+        self.go(self.place, record=False, select=self._highlighted())  # what it changed shows at once
+
+    def _end_panel(self) -> None:
+        """End the panel's command if it is waiting for a line; a busy one ends at its next line."""
+        if self._panel_lines is not None:
+            self._panel_lines.put(None)
+
+    def close_panel(self) -> None:
+        self._end_panel()
+        if self.panel_state != "busy":
+            self.panel_state = "ended"
+        self._panel_lines = None if self.panel_state == "ended" else self._panel_lines
+        self.query_one("#panel").remove_class("shown")
+        self.query_one(PanelLine).remove_class("shown")
+        for widget in ("#middle", "#here"):
+            self.query_one(widget).remove_class("with-panel")
+        self.query_one(DataTable).focus()
+
+    def action_close(self) -> None:
+        """`x`: the panel if one is open, else the logs pane."""
+        if self.query_one("#panel").has_class("shown"):
+            self.close_panel()
+        else:
+            self.action_close_logs()
+
+    def _draw_panel_title(self) -> None:
+        text = Text.assemble((self._panel_name.upper() + "  ", f"bold {self.role('muted')}"),
+                             (self._panel_where, self.role("emph")))
+        hints = {"busy": ("   working…", PALETTE["blue"]), "waiting": ("   x closes", self.role("muted")),
+                 "ended": ("   ended · x closes", self.role("muted"))}
+        words, style = hints.get(self.panel_state, ("", ""))
+        text.append(words, style=style)
+        self.query_one("#panel-title", Static).update(text)
 
     # ── the kubectl and Helm panes (D57) ──
     def action_kubectl(self) -> None:

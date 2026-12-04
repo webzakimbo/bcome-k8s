@@ -81,6 +81,7 @@ class Command:
     mcp: bool = False  # a plugin command served to agents by `bcome mcp` (D49)
     sensitive: bool = False  # served only when the project's `mcp: sensitive` is true
     terminal: bool | Callable[[dict[str, Any]], bool] = False  # needs the terminal: `ui` steps aside for it (D54)
+    panel: bool = False  # `ui` gives it a full-height panel with its own prompt (D58)
 
     def __post_init__(self) -> None:
         if isinstance(self.many, str) and self.many not in MANY_MODES:

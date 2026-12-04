@@ -63,6 +63,7 @@ class Session:
         self.agent = False  # True when an agent drives it through `bcome mcp`: no terminal, no prompts (D48)
         self.captured = False  # True while `ui` runs a command into a pane: kubectl's output comes back as lines (D54)
         self.stop: threading.Event | None = None  # set by `ui` to stop what the running command streams (D56)
+        self.read_line: Callable[[str], str] | None = None  # `ui`'s panel prompt, for `Ctx.lines` (D58)
 
     def close(self) -> None:
         """Stop what this session holds, saying so. Called when the shell or the CLI ends."""
