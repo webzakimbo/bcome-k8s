@@ -43,7 +43,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: rethinking after M7 (D61): the app replaces the shell, in any terminal; a layer between commands and front-ends so no shell text reaches the app; a grouped menu modal; one work area of tabs; consoles (kubectl, Helm, plugins, custom) and terminal programs inside the app. Plan rewritten as A0–A5; next is A0's parity checklist, to agree with the user before building. All work is on the `dev` branch (D60).
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: rethinking after M7 (D61): the app replaces the shell, in any terminal; a layer between commands and front-ends so no shell text reaches the app; a grouped menu modal; one work area of tabs; consoles (kubectl, Helm, plugins, custom) and terminal programs inside the app. Plan rewritten as A0–A5. A0's checklist is agreed as needs; a mock-up with a proposal for each open row is in `experiments/app_mockup/` for the user to try, then the rows are settled and A1 starts. All work is on the `dev` branch (D60).
 
 ## The `ui` mock-ups
 

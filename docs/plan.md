@@ -107,31 +107,31 @@ Its parts move: the running list into A3 (the work area holds what runs), termin
 ## A0. Principles and the parity checklist (D61)
 
 - [x] Principles recorded (D61); dev tags replaced by the `dev` branch (D60)
-- [~] The parity checklist: what a person can do in the shell, as needs; how the app does each is decided item by item (`cd` suits a command line, the app needs no `cd` to move between namespaces). Agreed in principle with the user; the app's way is "to decide" for each:
+- [~] The parity checklist: what a person can do in the shell, as needs; how the app does each is decided item by item (`cd` suits a command line, the app needs no `cd` to move between namespaces). Agreed in principle with the user. Proposals for the open rows are in the mock-up `experiments/app_mockup/` (its README maps each row), for the user to try and settle:
 
   | A person needs to… | In the shell today | In the app |
   |---|---|---|
-  | see where they are, which environment, whether it is protected | the prompt, its colour | to decide |
-  | move down, up, back, and to any place they can name | `cd`, `..`, `cd -`, typing a path with completion | to decide |
-  | find something by name, and choose when several match | `find`, `go` | to decide |
-  | see what is below, as a list or a tree | `ls`, `tree`, views | to decide |
-  | act on many places at once, and see what is selected | `workon` | to decide |
+  | see where they are, which environment, whether it is protected | the prompt, its colour | proposed: breadcrumb, red band, the place's card |
+  | move down, up, back, and to any place they can name | `cd`, `..`, `cd -`, typing a path with completion | proposed: `enter`/`esc`/`-`, the breadcrumb, `/` go to |
+  | find something by name, and choose when several match | `find`, `go` | proposed: `/` go to, matches listed |
+  | see what is below, as a list or a tree | `ls`, `tree`, views | proposed: the place's Below, Tree and Health tabs |
+  | act on many places at once, and see what is selected | `workon` | proposed: `m` marks, select all from go to, a `◉ N selected ×` chip |
   | discover what they can run here, and how | `help`, `help COMMAND`, completion | the grouped menu (D61) |
-  | learn the techniques | `guide` | to decide |
-  | read health, explain problems, query many places | `status`, `explain`, `get`, `query` | to decide |
-  | look at an object | `describe`, `yaml`, `env`, `decode`, `events` | to decide |
+  | learn the techniques | `guide` | proposed: the guide in a work-area tab |
+  | read health, explain problems, query many places | `status`, `explain`, `get`, `query` | proposed: blocks whose rows go there, actions on explain, a form for query |
+  | look at an object | `describe`, `yaml`, `env`, `decode`, `events` | proposed: the object's own tabs (YAML, Describe, Events…) |
   | read and follow logs | `logs` | the logs tab |
   | get into a container | `shell`, `exec` | a terminal tab |
-  | reach a port | `tunnel`, `tunnels` | to decide |
-  | change things, confirming in protected environments | `restart`, `scale`, `trigger`, the name typed | to decide |
+  | reach a port | `tunnel`, `tunnels` | proposed: a form, a block with copy address, the `⇄ N running` count |
+  | change things, confirming in protected environments | `restart`, `scale`, `trigger`, the name typed | proposed: the menu (marked changes), a form, a red dialog for the name |
   | use kubectl and Helm, with pipes and scope | `k`, `helm` and their shells | consoles (D61) |
   | use a team's tools and CLIs (`psql`, `redis-cli`) | plugin commands, `ctx.lines`, `ctx.attach` | consoles and terminal tabs (D61) |
   | answer questions commands ask | prompts | dialogs (D61) |
-  | take output elsewhere | `-o json`, `-o yaml`, copying from the terminal | to decide |
-  | repeat what they did | history | to decide |
-  | log in again | `login` | to decide |
+  | take output elsewhere | `-o json`, `-o yaml`, copying from the terminal | proposed: `[copy]` and `[json]` on every block, to the clipboard |
+  | repeat what they did | history | proposed: the menu's RECENT group, `[again]` on blocks, console history |
+  | log in again | `login` | proposed: `[Log in]` where the expiry shows, run in a terminal tab |
   | refresh what they see | `reload` | refresh (D55) |
-  | leave | `exit`, Ctrl-D | to decide |
+  | leave | `exit`, Ctrl-D | proposed: `q`, saying what will stop |
 
 ## A1. The layer between commands and front-ends (D61)
 
