@@ -8,7 +8,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 - **Tests:** 992 pass, coverage 95.6% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
-- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on seven local branches, stacked, none pushed or merged:
+- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on eight local branches, stacked, none pushed or merged:
   1. `research/mcp` (off `main`): the MCP research and D36.
   2. `palette-base-tones` (off 1): Solarized's base tones in `PALETTE` (D37), with its test. The only code change.
   3. `research/full-screen-interface` (off 2): the full-screen interface research, D38–D42, and [plan.md](plan.md).
@@ -16,8 +16,9 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
   5. `m2-tunnels` (off 4): M2, tunnels held by bcome (D44).
   6. `m3-status` (off 5): M3, `status`, `explain` and `@check` (D45, D46).
   7. `m4-query` (off 6): M4, `find`, `get` and `query` (D47).
+  8. `m5-mcp` (off 7): M5, `bcome mcp` (D48, D49).
 
-  Work from branch 7, which contains the others. Merging into `main` needs the user's go-ahead.
+  Work from branch 8, which contains the others. Merging into `main` needs the user's go-ahead.
 
 ### Done
 
