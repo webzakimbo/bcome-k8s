@@ -8,12 +8,13 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 - **Tests:** 820 pass, coverage 96.2% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
-- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on three local branches, stacked, none pushed or merged:
+- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on four local branches, stacked, none pushed or merged:
   1. `research/mcp` (off `main`): the MCP research and D36.
   2. `palette-base-tones` (off 1): Solarized's base tones in `PALETTE` (D37), with its test. The only code change.
   3. `research/full-screen-interface` (off 2): the full-screen interface research, D38–D42, and [plan.md](plan.md).
+  4. `m1-data-layer` (off 3): M1, health as data and `-o json|yaml` (D43).
 
-  Work from branch 3, which contains the other two. Merging it into `main` needs the user's go-ahead.
+  Work from branch 4, which contains the others. Merging into `main` needs the user's go-ahead.
 
 ### Done
 
@@ -52,7 +53,7 @@ Everything still to do, in order, with what's done and what's waiting, is in [pl
 
 ## Next step when resuming
 
-1. Check out `research/full-screen-interface` (see Branches above) and `git status` for uncommitted work.
+1. Check out the newest branch (see Branches above) and `git status` for uncommitted work.
 2. Read [plan.md](plan.md) and [decisions.md](decisions.md); for `ui` and MCP, the reports in `reports/`.
 3. Run `.venv/bin/python -m pytest`. It must pass before you change anything.
 4. Confirm with the user the next task in plan.md (M1 unless they say otherwise), mark it `[~]`, and work test first. Tick tasks in plan.md as they finish, in the same commit.
