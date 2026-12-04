@@ -27,6 +27,8 @@ uv pip install -p .venv/bin/python -e '.[dev]'
 .venv/bin/bcome --root ../some-project --debug dev ls            # by hand, logging every kubectl/aws call
 ```
 
+The `dev` extra includes the MCP SDK (`mcp`, also the optional `mcp` extra for users), so the whole suite runs; without it `tests/test_mcp_server.py` is skipped and `bcome mcp` stops with an install hint. Only `mcp_server.py` imports the SDK, inside its functions.
+
 If PyPI is unreachable (some VPNs block it), add `--offline` to `uv pip install`, or set `UV_OFFLINE=1`. That works once the packages are in uv's cache.
 
 ## Test layout

@@ -17,9 +17,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = [
+    "mcp==2.3.0",  # bcome mcp: serving AI agents (D36, D48)
+]
 dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
+    "mcp==2.3.0",
 ]
 
 [project.urls]

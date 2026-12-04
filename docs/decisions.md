@@ -329,4 +329,6 @@ Decided on 4 December 2026, building M5 (plan.md).
 - **Sensitive means:** Secret values, container environment values, kubectl's `last-applied-configuration` annotation (which can hold both), log lines and event messages. References (`secretKeyRef`) stay. Event reasons stay: they are short codes, not text from inside the cluster.
 - **Arguments are checked by bcome** against each tool's schema, since the SDK doesn't; a bad call is an error with a hint, never a traceback.
 - **No prompts:** a tool that would ask is refused with "pass the value as an argument". Elicitation waits for writes (D36).
+- **The SDK is imported only when serving,** from one module; without the extra, `bcome mcp` says how to add it (`pipx inject bcome-eks "mcp==2.3.0"`). The SDK is pinned exactly, as Textual will be (D38): its API changed a lot in 2026.
+- **Not yet:** cancelling a call doesn't stop the kubectl it is waiting on; the call ends at kubectl's own `request_timeout`. Plugin commands for agents (`mcp=True`) come next.
 

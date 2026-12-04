@@ -25,7 +25,9 @@ from bcome.ui.theme import make_console as theme_console
 
 USAGE = "bcome [--root PATH] [--debug] [PATH] [COMMAND [ARGS...]]"
 PLUGINS_DIR = "plugins"
-CLI_ONLY_COMMANDS = frozenset({"guide"})  # run before any project is loaded
+CLI_ONLY_COMMANDS = frozenset({"guide", "mcp"})  # not shell commands: environments can't take these names
+MCP_USAGE = "bcome mcp [--only ENV[,ENV...]]"
+MCP_INSTALL = 'pipx inject bcome-eks "mcp==2.3.0"'  # or install bcome-eks[mcp]
 
 HELP = f"""\
 usage: {USAGE}
@@ -38,6 +40,7 @@ usage: {USAGE}
   bcome prod/shop k                kubectl shell in a namespace (helm: a Helm shell)
   bcome help                     list the commands; COMMAND --help explains one
   bcome guide                    install the developer guide into ./docs/bcome
+  bcome mcp                      serve AI agents over MCP (read-only; see the guide's Agents page)
 
 options:
   --root PATH   project directory containing bcome/networks.yml
@@ -108,6 +111,8 @@ def _main(argv: list[str]) -> int:
         return 1
     for problem in load_plugins(project.root / PROJECT_DIR / PLUGINS_DIR, table):
         err.print(render.warning(problem.message))
+    if argv and argv[0] == "mcp":
+        return _mcp(project, table, argv[1:], err)
     busy = render.busy(err) if err.is_terminal else None
     tree = build_tree(project, backend_factory=lambda cluster: _backend(project.settings, cluster, busy))
     session = Session(tree, out, table, ask=input, interactive=stdin_is_tty() and out.is_terminal, err=err)
@@ -165,6 +170,33 @@ def _interactive(session: Session) -> int:
             break
         code = session.last_exit or code
     return code
+
+
+def _mcp(project: Project, table: CommandTable, args: list[str], err: Console) -> int:
+    """Serve agents over stdio (D36, D48). stdout carries only the protocol; messages go to stderr."""
+    only: tuple[str, ...] = ()
+    while args:
+        word = args.pop(0)
+        if word == "--only" and args:
+            only = tuple(name for name in args.pop(0).split(",") if name)
+        elif word.startswith("--only="):
+            only = tuple(name for name in word.split("=", 1)[1].split(",") if name)
+        else:
+            err.print(render.error(UsageError(f"Unexpected argument '{word}'", hint=f"usage: {MCP_USAGE}")))
+            return 2
+    from bcome.mcp_tools import AgentTools
+    try:
+        tools = AgentTools(project, table, backend_factory=lambda cluster: _backend(project.settings, cluster, None),
+                           only=only)
+        from bcome.mcp_server import serve
+        serve(tools)
+    except ImportError:
+        err.print(render.error(UsageError("bcome mcp needs the mcp extra", hint=f"Install it: {MCP_INSTALL}")))
+        return 1
+    except BcomeError as exc:
+        err.print(render.error(exc))
+        return 1
+    return 0
 
 
 def _guide(args: list[str], out: Console, err: Console) -> int:

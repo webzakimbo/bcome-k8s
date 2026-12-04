@@ -9,6 +9,26 @@ bcome can serve AI agents (Claude Code, other MCP clients) the same answers it g
 
 They are the commands of the same names, returning data. Your plugins' [`@check`](08-plugins.md#check) findings are part of `status`.
 
+## Running it
+
+`bcome mcp` needs the MCP SDK, an optional extra so the ordinary install stays small:
+
+```sh
+pipx inject bcome-eks "mcp==2.3.0"
+```
+
+The agent's client starts `bcome mcp` itself and talks to it over stdin and stdout. For Claude Code, put this in a `.mcp.json` at the root of the repository you work in (or add it with `claude mcp add`):
+
+```json
+{
+  "mcpServers": {
+    "bcome": {"command": "bcome", "args": ["--root", "/path/to/your/project", "mcp"]}
+  }
+}
+```
+
+`bcome mcp --only dev` serves fewer environments than the project lists; it can't serve more. The server uses your AWS credentials, as bcome always does: log in first (`bcome dev login`). An agent can't log in for you: when the session expires, its calls fail with the usual hint and you log in again.
+
 ## What an agent can and can't do
 
 bcome enforces these itself; they don't depend on the agent or its client behaving:

@@ -10,6 +10,7 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 **Added**
 
+- `bcome mcp`: serves AI agents (Claude Code and other MCP clients) five read-only tools over stdio: `find`, `get`, `query`, `status`, `explain`. Only the environments listed under `mcp: environments` in `bcome-eks.yml` are served; Secret values, environment values, log lines and event messages are hidden unless `mcp: sensitive: true`. Needs the optional extra: `pipx inject bcome-eks "mcp==2.3.0"`. See the guide's Agents page.
 - `query PATTERN [FIELDS...]`: one row per object a `workon` pattern matches, across environments, with the fields asked for: `query '/*/shop/deploy/checkout' .spec.template.spec.containers[*].image` shows the image everywhere at once. Patterns (for `workon` too) now resolve in parallel.
 - `get [PATH] [FIELDS...]`: one object as data, or only the fields asked for: bcome's own (`status`, `reason`, `age`, …) or JSONPath as kubectl writes it (`.spec.replicas`). One field prints just its value: `bcome get prod/shop/deploy/checkout .spec.replicas`.
 - Options can now follow an optional list of words: `workon PATHS... --add` works as `workon --add PATHS...` does.
