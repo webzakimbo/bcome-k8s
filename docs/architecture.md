@@ -112,6 +112,17 @@ Every place has exactly one path. Nodes are built lazily and cached.
 - **Reading lines:** with `Session.interactive` (a terminal on stdin and stdout, set in `cli.py`) the reader is `shell.tool_reader`: its own prompt, toolbar, `ToolCompleter` and history file. Otherwise it reads through `Session.ask`, which is what tests and piped input use.
 - **Completion:** `kubectl_candidates` (verbs, kinds, names, `kind/name`) reads only the cached `NamespaceStore` and never sends a guessed kind to the cluster. `helm_candidates` offers commands and subcommands and never asks the cluster.
 
+## Tunnels (`tunnels.py`)
+
+`Session.tunnels` is a `Tunnels` registry: the `kubectl port-forward` processes this bcome process holds (D40, D44).
+
+- **Opening:** `Tunnels.open(backend, namespace, target, path, remote, local, held_by)` refuses a local port another tunnel holds or another program listens on (`port_is_free`, which ignores TIME_WAIT), starts kubectl through `Backend.spawn`, and returns once `localhost:LOCAL` answers. If kubectl exits first or isn't ready in time it raises `KubectlError` / `NetworkError` with kubectl's last line, and holds nothing.
+- **A `Tunnel`:** number, bcome path, kubectl target, namespace, ports, `held_by` (`you`, or a plugin), status (`connecting`, `up`, `down`), `detail` (kubectl's last word when it stopped), start time and process. `to_dict()` is what `tunnels -o json` prints.
+- **Watching:** `check()` marks a tunnel `down` when its kubectl has exited. The shell's toolbar calls it each time it draws (`⇄ 2 tunnels (1 down)`), and `tunnels` before it lists. `restart(t)` starts kubectl again; `stop(t)`, `stop_all()`.
+- **Background or foreground:** `run_shell` sets `Session.holds_tunnels`, so `tunnel` in the shell returns at once and the tunnel stays. Elsewhere (`bcome PATH tunnel`, piped input) `tunnel` calls `Tunnels.hold([t])`, which polls until Ctrl-C or until the tunnel goes down, then stops it.
+- **Lifetime:** `Session.close()` stops everything held and says how many; `run_shell` and the CLI call it on the way out, so no tunnel outlives the process.
+- **Thread safety:** the list is guarded by a lock, because prompt_toolkit draws the toolbar while commands change the registry.
+
 ## Plugins (`plugins.py`)
 
 - **Loading:** `load_plugins(dir, table)` imports every `<project>/bcome/plugins/*.py` as `bcome_plugins.<name>`, a synthetic package, so `_helper.py` files are importable. Import failures and name clashes are returned as `ConfigError`s and shown as warnings; they never stop bcome.

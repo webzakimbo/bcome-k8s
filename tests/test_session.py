@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,10 @@ from bcome.commands.builtin import build_table
 from bcome.config import load_project
 from bcome.errors import KubectlError
 from bcome.session import Session
+from bcome.tunnels import Tunnels
 from bcome.tree import build_tree
 from bcome.ui.theme import make_console
-from tests.fakes import FakeBackend, cluster_backend
+from tests.fakes import FakeBackend, FakeProc, cluster_backend
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -30,6 +32,21 @@ class Harness:
         root = build_tree(load_project(project_dir), backend_factory=lambda cluster: backend)
         self.session = Session(root, make_console(file=self.buf, force_terminal=terminal, width=160),
                                build_table(), ask=self.ask, now=lambda: NOW)
+        # port-forwards: recorded, always ready; a one-shot tunnel's foreground wait ends at once, as Ctrl-C would
+        self.spawned: list[tuple[list[str], str | None]] = []
+        self.procs: list[FakeProc] = []
+        backend.spawn = self.spawn  # type: ignore[method-assign]
+        self.session.tunnels = Tunnels(connect=lambda port: True, is_free=lambda port: True, now=lambda: NOW,
+                                       sleep=self.interrupt)
+
+    def spawn(self, args: list[str], namespace: str | None = None) -> FakeProc:
+        self.spawned.append((list(args), namespace))
+        self.procs.append(FakeProc())
+        return self.procs[-1]
+
+    @staticmethod
+    def interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
 
     def ask(self, prompt: str) -> str:
         self.prompts.append(prompt)
@@ -356,6 +373,78 @@ class TestDataOutput:
         assert "-o" in h.run("help events") and "-o" in h.run("help env")
 
 
+class TestTunnels:
+    """In the shell, tunnels run in the background, held by bcome until stopped or bcome exits (D40)."""
+
+    @pytest.fixture()
+    def held(self, h: Harness) -> Harness:
+        h.session.holds_tunnels = True
+        return h
+
+    def test_tunnel_in_the_shell_runs_in_the_background(self, held: Harness) -> None:
+        out = held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        assert held.spawned == [(["port-forward", "service/checkout", "9000:8080"], "shop")]
+        assert "Tunnel 1: localhost:9000 → service/checkout:8080" in out
+        assert "tunnels stop 1" in out
+        assert len(held.session.tunnels) == 1 and not held.procs[0].terminated
+
+    def test_tunnels_lists_them(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        held.run("tunnel prod/shop/po/checkout-abc 9001:8080")
+        out = held.run("tunnels")
+        assert "localhost:9000" in out and "/prod/shop/svc/checkout" in out
+        assert "localhost:9001" in out and "/prod/shop/po/checkout-abc" in out and "up" in out
+
+    def test_no_tunnels(self, held: Harness) -> None:
+        assert "No tunnels" in held.run("tunnels")
+
+    def test_tunnels_as_data(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        (record,) = json.loads(held.run("tunnels -o json"))
+        assert (record["id"], record["address"], record["status"]) == (1, "localhost:9000", "up")
+
+    def test_stop_one_then_all(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        held.run("tunnel prod/shop/svc/checkout 9001:8080")
+        assert "Stopped tunnel 1" in held.run("tunnels stop 1")
+        assert held.procs[0].terminated and not held.procs[1].terminated
+        assert "Stopped 1 tunnel" in held.run("tunnels stop all")
+        assert len(held.session.tunnels) == 0
+
+    def test_stop_needs_a_number(self, held: Harness) -> None:
+        assert "No tunnel 7" in held.run("tunnels stop 7")
+        assert "Which tunnel" in held.run("tunnels stop")
+
+    def test_restart(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        held.procs[0].exit_code = 1
+        assert "down" in held.run("tunnels")
+        assert "Restarted tunnel 1" in held.run("tunnels restart 1")
+        assert len(held.spawned) == 2 and "up" in held.run("tunnels")
+
+    def test_the_same_local_port_twice_is_refused(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        assert "already tunnel 1" in held.run("tunnel prod/shop/po/checkout-abc 9000:8080")
+
+    def test_closing_the_session_stops_them_and_says_so(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        held.buf.seek(0)
+        held.buf.truncate()
+        held.session.close()
+        assert "Closed 1 tunnel" in held.buf.getvalue() and held.procs[0].terminated
+
+    def test_one_shot_stays_in_the_foreground_until_ctrl_c(self, h: Harness) -> None:
+        out = h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        assert "Forwarding localhost:9000 → service/checkout:8080" in out and "Ctrl-C to stop" in out
+        assert len(h.session.tunnels) == 0 and h.procs[0].terminated and h.session.last_exit == 0
+
+    def test_one_shot_reports_a_tunnel_that_goes_down(self, h: Harness) -> None:
+        h.session.tunnels = Tunnels(connect=lambda port: True, is_free=lambda port: True, now=lambda: NOW,
+                                    sleep=lambda seconds: setattr(h.procs[-1], "exit_code", 1))
+        out = h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        assert "went down" in out and h.session.last_exit == 1
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")
@@ -438,13 +527,13 @@ class TestInteractive:
 
     def test_tunnel(self, h: Harness) -> None:
         out = h.run("tunnel prod/shop/svc/checkout 9000:8080")
-        assert h.backend.interactive_calls[-1] == (["port-forward", "service/checkout", "9000:8080"], "shop")
+        assert h.spawned[-1] == (["port-forward", "service/checkout", "9000:8080"], "shop")
         assert "localhost:9000" in out
 
     def test_tunnel_defaults_to_first_service_port(self, h: Harness) -> None:
         h.run("cd prod/shop/svc/checkout")
         h.run("tunnel")
-        assert h.backend.interactive_calls[-1][0][-1] == "8080:8080"
+        assert h.spawned[-1][0][-1] == "8080:8080"
 
     def test_tunnel_bad_ports(self, h: Harness) -> None:
         assert "PORTS must look like" in h.run("tunnel prod/shop/svc/checkout abc")
@@ -519,9 +608,10 @@ class TestSessionCommands:
     def test_help_lists_commands_for_location(self, h: Harness) -> None:
         out = h.run("help")
         assert "NAVIGATE" in out and "ls" in out
-        assert "restart" not in out
+        offered = re.compile(r"^\s*restart\b", re.MULTILINE)  # the command, not the word in another summary
+        assert not offered.search(out)
         h.run("cd prod/shop/deploy/checkout")
-        assert "restart" in h.run("help")
+        assert offered.search(h.run("help"))
 
     def test_help_for_command(self, h: Harness) -> None:
         out = h.run("help scale")
@@ -564,7 +654,7 @@ class TestApps:
         h.run("cd prod/shop/app/checkout/svc/checkout")
         assert h.cwd == "/prod/shop/app/checkout/svc/checkout"
         h.run("tunnel 9000:8080")
-        assert h.backend.interactive_calls[-1] == (["port-forward", "service/checkout", "9000:8080"], "shop")
+        assert h.spawned[-1] == (["port-forward", "service/checkout", "9000:8080"], "shop")
 
 
 class TestHealthSummary:

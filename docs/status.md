@@ -5,7 +5,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 820 pass, coverage 96.2% (gate: 85%).
+- **Tests:** 848 pass, coverage 96.2% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 - **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on four local branches, stacked, none pushed or merged:
@@ -45,7 +45,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: nothing in progress. M1, the data layer, is done on branch `m1-data-layer` (off `research/full-screen-interface`), not merged. Next: M2, tunnels held by bcome in the shell (to confirm with the user).
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M2, tunnels held by bcome in the shell, on branch `m2-tunnels` (off `m1-data-layer`). Step A is done (D44): the registry, background tunnels in the shell, `tunnels` to list, stop and restart them, the foreground kept for one-shot CLI use. Next: B, one tunnel per pod on an app, workload or selection; C, reconnecting and moving to a sibling pod; D, plugin tunnels and fixed ports.
 
 ## The `ui` mock-ups
 

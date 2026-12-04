@@ -50,6 +50,15 @@ class TestToolbar:
         text = "".join(t for _, t in toolbar_fragments(h.session))
         assert "deploy" in text and "help" in text and "Tab" in text
 
+    def test_shows_the_tunnels_held_and_any_down(self, h: Harness) -> None:
+        h.session.holds_tunnels = True
+        assert "tunnel" not in "".join(t for _, t in toolbar_fragments(h.session))
+        h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        h.run("tunnel prod/shop/svc/checkout 9001:8080")
+        assert "⇄ 2 tunnels" in "".join(t for _, t in toolbar_fragments(h.session))
+        h.procs[0].exit_code = 1
+        assert "1 down" in "".join(t for _, t in toolbar_fragments(h.session))
+
 
 class TestCompleter:
     def test_first_word_offers_commands_for_this_location_and_children(self, h: Harness) -> None:
@@ -112,6 +121,13 @@ class TestRunShell:
     def test_banner(self, h: Harness) -> None:
         run_shell(h.session, read_line=lambda: "exit", banner=True)
         assert "bcome" in h.buf.getvalue() and "help" in h.buf.getvalue()
+
+    def test_tunnels_run_in_the_background_and_close_on_exit(self, h: Harness) -> None:
+        lines = iter(["tunnel prod/shop/svc/checkout 9000:8080", "ls", "exit"])
+        run_shell(h.session, read_line=lambda: next(lines), banner=False)
+        out = h.buf.getvalue()
+        assert "Tunnel 1: localhost:9000" in out and "Forwarding" not in out
+        assert "Closed 1 tunnel" in out and h.procs[0].terminated
 
 
 class TestDisplayPath:

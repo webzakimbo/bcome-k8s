@@ -19,7 +19,7 @@ from bcome.k8s.store import Backend
 from bcome.plugins import load_plugins
 from bcome.session import Session
 from bcome.shell import run_shell
-from bcome.tree import build_tree, resolve
+from bcome.tree import RootNode, build_tree, resolve
 from bcome.ui import render
 from bcome.ui.theme import make_console as theme_console
 
@@ -111,6 +111,13 @@ def _main(argv: list[str]) -> int:
     busy = render.busy(err) if err.is_terminal else None
     tree = build_tree(project, backend_factory=lambda cluster: _backend(project.settings, cluster, busy))
     session = Session(tree, out, table, ask=input, interactive=stdin_is_tty() and out.is_terminal, err=err)
+    try:
+        return _run(session, tree, table, argv)
+    finally:
+        session.close()  # nothing bcome holds outlives the process (D40)
+
+
+def _run(session: Session, tree: RootNode, table: CommandTable, argv: list[str]) -> int:
     if not argv:
         return _interactive(session)
     if table.get(argv[0]) is not None:

@@ -120,7 +120,7 @@ It searches environments, the namespaces of the cluster you are in, and the cont
 - **↑ / Ctrl-R** search history, kept in `~/.cache/bcome-eks/history`, a file only you can read.
 - **The prompt** shows the environment (red ⚠ when protected), the path inside it, how many places are selected with `workon`, and ✗ when the last command failed: `prod ⚠ store/deploy [3 selected] ✗ ❯`.
 - **The bottom bar** shows what kind of thing you are on.
-- **Ctrl-C** clears the line or stops a running `logs -f` / `tunnel`; **Ctrl-D** or `exit` leaves.
+- **Ctrl-C** clears the line or stops a running `logs -f`; **Ctrl-D** or `exit` leaves, closing any tunnels bcome holds (`tunnels` lists them).
 - **`k`** opens a kubectl shell scoped to the cluster and namespace you are in, and **`helm`** a Helm shell. See [Commands](06-commands.md#the-kubectl-shell).
 - **While bcome waits** for kubectl or aws, a spinner names the call (`dev · kubectl get namespaces`) and disappears when the answer arrives.
 

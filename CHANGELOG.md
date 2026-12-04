@@ -10,11 +10,13 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 **Added**
 
+- `tunnels`: the tunnels bcome holds, with their status; `tunnels stop N|all` and `tunnels restart N`; `-o json|yaml`.
 - `events -o json|yaml` and `env -o json|yaml`: the same as the tables, as data. Each event carries the bcome path of the object it is about.
 - `ls -o json|yaml` adds bcome's view to each object, under `bcome`: its path, and its status as data (`text`, `health`, `reason`, `since`). Kubernetes' fields are unchanged.
 
 **Changed**
 
+- In the bcome shell, `tunnel` runs in the background: bcome holds it until you stop it or leave, so you can open several and keep working. The toolbar shows how many are held and how many are down. From your own shell, `bcome PATH tunnel` stays in the foreground until Ctrl-C, and now exits with status 1 if the tunnel goes down.
 - A deployment whose rollout is stuck past its progress deadline is no longer shown as healthy: it reads `3/3 stalled`, yellow while the old replicas still serve and red when none are ready. A deployment that can't create pods (`ReplicaFailure`) is red.
 
 ## 0.3.1

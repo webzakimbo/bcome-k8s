@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import io
 from typing import Any
 
 from bcome.testing import FakeBackend
 from tests import factories as f
 
-__all__ = ["FakeBackend", "xp_namespace", "cluster_backend"]
+__all__ = ["FakeBackend", "FakeProc", "xp_namespace", "cluster_backend"]
 
 
 def xp_namespace() -> list[dict[str, Any]]:
@@ -30,3 +31,25 @@ def xp_namespace() -> list[dict[str, Any]]:
 
 def cluster_backend() -> FakeBackend:
     return FakeBackend({"shop": xp_namespace(), "kong": [], "default": []}, crd_kinds=("KongConsumer", "KongPlugin"))
+
+
+class FakeProc:
+    """A kubectl process started in the background: running until `exit_code` is set or it is terminated."""
+
+    def __init__(self, exit_code: int | None = None, stderr: str = "") -> None:
+        self.exit_code = exit_code
+        self.stderr = io.StringIO(stderr)
+        self.terminated = False
+
+    def poll(self) -> int | None:
+        return self.exit_code
+
+    def terminate(self) -> None:
+        self.terminated = True
+        self.exit_code = -15
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def kill(self) -> None:
+        self.terminated = True

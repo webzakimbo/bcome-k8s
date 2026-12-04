@@ -13,7 +13,7 @@ from rich.text import Text
 
 from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig
-from bcome.errors import Aborted, BcomeError, NotFoundError, UsageError
+from bcome.errors import Aborted, BcomeError, KubectlError, NotFoundError, UsageError
 from bcome.k8s.model import Container, Health, Resource, Status, resolve_kind, short_image
 from bcome.selection import absolute, covers, resolve_many
 from bcome.session import ExitRequested, Session
@@ -930,6 +930,7 @@ def _tunnel_prepare(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """In the shell, a tunnel bcome holds in the background (D40); from the CLI, held until Ctrl-C."""
     r = _resource_for(node)
     ports = args["ports"] or _default_port(r)
     if not _PORTS_RE.match(ports):
@@ -937,8 +938,53 @@ def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
     if ":" not in ports:
         ports = f"{ports}:{ports}"
     local, remote = ports.split(":")
-    session.out(render.info(f"Forwarding localhost:{local} → {_target(r)}:{remote}   Ctrl-C to stop"))
-    session.run_interactive(node, ["port-forward", _target(r), ports])
+    path = node.parent.path if isinstance(node, ContainerNode) and node.parent else node.path
+    tunnel = session.tunnels.open(_backend(node), _namespace(node), _target(r), path, int(remote), int(local))
+    if session.holds_tunnels:
+        session.out(render.success(f"Tunnel {tunnel.id}: {tunnel.address} → {tunnel.target}:{tunnel.remote}"),
+                    render.info(f"    tunnels lists them · tunnels stop {tunnel.id} stops it"))
+        return
+    session.out(render.info(f"Forwarding {tunnel.address} → {tunnel.target}:{tunnel.remote}   Ctrl-C to stop"))
+    down = session.tunnels.hold([tunnel])
+    if down:
+        raise KubectlError(down, hint=tunnel.detail or "kubectl port-forward exited")
+
+
+def cmd_tunnels(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """List the tunnels bcome holds, or stop or restart them."""
+    tunnels = session.tunnels
+    tunnels.check()
+    action, which = args["action"], args["which"]
+    if action:
+        if not which:
+            raise UsageError(f"Which tunnel? tunnels {action} NUMBER" + (" or all" if action == "stop" else ""),
+                             hint="`tunnels` lists them with their numbers.")
+        if action == "stop" and which == "all":
+            stopped = tunnels.stop_all()
+            session.out(render.success(f"Stopped {stopped} tunnel{'s' if stopped != 1 else ''}."))
+            return
+        tunnel = tunnels.get(which)
+        if action == "stop":
+            tunnels.stop(tunnel)
+            session.out(render.success(f"Stopped tunnel {tunnel.id}: {tunnel.address}."))
+        else:
+            tunnels.restart(tunnel)
+            session.out(render.success(f"Restarted tunnel {tunnel.id}: {tunnel.address} → {tunnel.target}"))
+        return
+    held = tunnels.all()
+    if args["output"]:
+        _emit(session, [t.to_dict() for t in held], args["output"])
+        return
+    if not held:
+        session.out(render.info("No tunnels. `tunnel` at a pod, service or workload opens one."))
+        return
+    now = session.now()
+    rows = [[str(t.id), Text(t.address, "bc.key"), Text(t.path, "bc.value"), f"{t.target}:{t.remote}",
+             render.status_text(Status(t.status, Health.OK if t.status == "up" else Health.BAD)),
+             Resource({"metadata": {"creationTimestamp": t.started.isoformat()}}).age(now),
+             Text(t.detail or t.held_by, "bc.muted")] for t in held]
+    session.out(render.title("tunnels", "held by bcome"),
+                render.table(["#", "LOCAL", "PATH", "TARGET", "STATUS", "AGE", "NOTE"], rows))
 
 
 def _default_port(r: Resource) -> str:
@@ -1173,6 +1219,11 @@ def build_table() -> CommandTable:
             PATH, Param("ports", "LOCAL:REMOTE or PORT", positional=True, optional=True),
         ), applies=either(is_container, kinds("Pod", "Service", "Deployment", "StatefulSet")),
             prepare=_tunnel_prepare, where="a pod, container, service, deployment or statefulset", many="one"),
+        Command("tunnels", "List the tunnels bcome holds, or stop or restart them", "Interact", cmd_tunnels, (
+            Param("action", "stop or restart", positional=True, optional=True, choices=("stop", "restart")),
+            Param("which", "A tunnel's number, or all (with stop)", positional=True, optional=True),
+            OUTPUT,
+        ), many="ignore"),
         Command("k", "Open a kubectl shell for this cluster and namespace, or run one kubectl command",
                 "Interact", cmd_k,
                 (Param("args", "A kubectl command, passed on as typed; leave out to open the kubectl shell",

@@ -275,3 +275,13 @@ Decided on 4 December 2026, as the first step of the data layer (M1 in plan.md) 
 - **A rollout past its progress deadline is a problem** even while the old replicas serve: `3/3 stalled`, a warning, bad when no replica is ready. Ready against desired alone showed it healthy. A ReplicaSet that can't create pods (`ReplicaFailure`) is bad. StatefulSets and DaemonSets keep replica counts: they report no progress deadline.
 - **Commands give the data they draw** with `-o json|yaml`, built once and either emitted or rendered. On `ls`, Kubernetes' objects stay exactly as they were, so existing scripts keep working, and bcome's view is added under a `bcome` key (path, and the status as data); reshaping the output was rejected for that reason. `events` records carry the bcome path of the object they are about, so a script or an agent can go from an event to the object. `describe` stays kubectl's text: its data counterpart is `get` (M4).
 
+## D44. Tunnels: a registry in the session, controlled with `tunnels`
+
+Decided on 4 December 2026, while building the first part of D40 (M2 in plan.md).
+
+- **`tunnels`, not `tunnel stop`:** `tunnel`'s first word is a path, so `tunnel stop 1` would look for a place called `stop`. `tunnels` lists what bcome holds, `tunnels stop N|all` and `tunnels restart N` control it, and `-o json|yaml` gives the same as data. D40's `tunnel stop` and `tunnel restart` mean these.
+- **Background in the shell, foreground elsewhere, one mechanism:** both go through the registry. In the shell `tunnel` returns at once; from the user's own shell (`bcome PATH tunnel`) the command waits until Ctrl-C or the tunnel goes down (exit status 1, with kubectl's last line), as before. Moving one-shot use onto the registry, rather than keeping `run_interactive`, gives both the same readiness check and errors.
+- **A tunnel is ready when its local port answers,** as `ctx.port_forward` already decided; until then, or if kubectl exits, nothing is held.
+- **A local port is refused** if another tunnel holds it or another program listens on it, with a hint naming the other tunnel or a free alternative. A port bcome itself just closed (TIME_WAIT) is not "in use".
+- **Down is shown, not hidden:** kubectl exiting marks the tunnel `down` with its last line, in `tunnels` and the shell's toolbar. Reconnecting and moving to a sibling pod come next (M2).
+

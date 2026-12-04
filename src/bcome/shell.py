@@ -54,9 +54,17 @@ def toolbar_fragments(session: Session) -> Fragments:
         shown = ", ".join(session.selection)
         selection = [("class:toolbar-key", "workon"),
                      ("class:toolbar", f" {shown if len(shown) <= 60 else shown[:59] + '…'}   ")]
+    tunnels: Fragments = []
+    if len(session.tunnels):
+        session.tunnels.check()
+        held = session.tunnels.all()
+        down = sum(1 for t in held if t.status != "up")
+        tunnels = [("class:toolbar-key", f"⇄ {len(held)} tunnel{'s' if len(held) != 1 else ''}"),
+                   ("class:toolbar", f"{f' ({down} down)' if down else ''}   ")]
     return [
         ("class:toolbar", f" {session.cwd.type_label}   "),
         *selection,
+        *tunnels,
         ("class:toolbar-key", "Tab"), ("class:toolbar", " complete   "),
         ("class:toolbar-key", "help"), ("class:toolbar", " commands   "),
         ("class:toolbar-key", "Ctrl-D"), ("class:toolbar", " exit "),
@@ -290,6 +298,14 @@ def run_shell(
     history_path: Path = HISTORY_PATH,
 ) -> None:
     reader = read_line or _prompt_reader(session, history_path)
+    session.holds_tunnels = True  # here `tunnel` runs in the background; leaving the shell closes them (D40)
+    try:
+        _loop(session, reader, banner)
+    finally:
+        session.close()
+
+
+def _loop(session: Session, reader: Callable[[], str], banner: bool) -> None:
     if banner:
         session.out(
             Text(""),

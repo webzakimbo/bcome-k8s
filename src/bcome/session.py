@@ -14,6 +14,7 @@ from bcome.errors import Aborted, BcomeError, NotFoundError, UsageError
 from bcome.selection import covers, resolve_many
 from bcome.tree import Node, resolve
 from bcome.ui import render
+from bcome.tunnels import Tunnels
 
 if TYPE_CHECKING:
     from bcome.commands.table import Command, CommandTable
@@ -57,6 +58,14 @@ class Session:
         self.selection_count = 0  # how many nodes the selection matched when last resolved
         self.targets: list[Node] = []  # what the running command acts on (several with a selection)
         self._confirmed: set[str] = set()  # protected clusters already confirmed for the running command
+        self.tunnels = Tunnels(now=self._now)  # port-forwards this process holds (D40)
+        self.holds_tunnels = False  # True in the shell: `tunnel` runs in the background instead of the foreground
+
+    def close(self) -> None:
+        """Stop what this session holds, saying so. Called when the shell or the CLI ends."""
+        closed = self.tunnels.stop_all()
+        if closed:
+            self.report(render.info(f"Closed {closed} tunnel{'s' if closed != 1 else ''}."))
 
     @property
     def views(self) -> ViewsConfig | None:
