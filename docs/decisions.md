@@ -320,3 +320,13 @@ Decided on 4 December 2026, building M4 (plan.md), the CLI half of D36's first q
 - **Options can follow an optional list of words** (`get PATH FIELDS… -o json`, `workon PATHS… --add`). Only a required list (`exec COMMAND…`) keeps everything after it, since that belongs to the command it runs. `--` still ends options.
 - **`query` is how one question is asked of many places:** a `workon` pattern and fields give one row per match, across environments, so "is the same version everywhere?" is one call (`query '/*/store/deploy/catalog-api' .spec.template.spec.containers[*].image`). It answers part of the SRE research's cross-environment gap with a general mechanism rather than a compare command. Patterns resolve in parallel, segment by segment, which `workon` now does too.
 
+## D48. `bcome mcp`: how D36's limits are built
+
+Decided on 4 December 2026, building M5 (plan.md).
+
+- **Unlisted environments don't exist for the server.** It builds its own tree from the project reduced to the environments under `mcp: environments` (and their collections), rather than filtering answers from the full tree: filtering would still contact the other clusters, and a bug in a filter would leak. With none listed it refuses to start. A command-line list may only narrow the project's.
+- **Fresh, one at a time:** every call reloads the tree, so an agent never acts on minutes-old data (the cost is a kubectl call per namespace read, D5), and calls run one at a time, so a reload never pulls data from under another call. Each call gets its own `Session`, so nothing (a place, a selection) carries between calls, as the stateless protocol expects.
+- **Sensitive means:** Secret values, container environment values, kubectl's `last-applied-configuration` annotation (which can hold both), log lines and event messages. References (`secretKeyRef`) stay. Event reasons stay: they are short codes, not text from inside the cluster.
+- **Arguments are checked by bcome** against each tool's schema, since the SDK doesn't; a bad call is an error with a hint, never a traceback.
+- **No prompts:** a tool that would ask is refused with "pass the value as an argument". Elicitation waits for writes (D36).
+

@@ -28,7 +28,8 @@ _CLUSTER_KEYS = {
     "profile", "protected", "namespaces",
 }
 _SETTINGS_KEYS = {"kubeconfig", "kubectl_bin", "aws_bin", "helm_bin", "default_region", "request_timeout",
-                  "app_labels", "protected", "tunnel_ports", "status"}
+                  "app_labels", "protected", "tunnel_ports", "status", "mcp"}
+_MCP_KEYS = {"environments", "sensitive"}
 _STATUS_KEYS = {"restarts", "pending", "ignore"}
 _DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 
@@ -74,6 +75,14 @@ class StatusSettings:
 
 
 @dataclass(frozen=True)
+class McpSettings:
+    """What `bcome mcp` serves to agents (D36, D48): nothing unless environments are listed."""
+
+    environments: tuple[str, ...] = ()  # cluster names (or parent:child keys); nothing is served when empty
+    sensitive: bool = False  # log lines, event messages, env values, Secret values
+
+
+@dataclass(frozen=True)
 class Settings:
     kubeconfig: Path = field(default_factory=lambda: Path.home() / ".kube" / "bcome-eks")
     kubectl_bin: str = "kubectl"
@@ -85,6 +94,7 @@ class Settings:
     protected: tuple[str, ...] = ()
     tunnel_ports: tuple[tuple[str, int], ...] = ()  # (absolute path pattern, local port), in file order
     status: StatusSettings = field(default_factory=StatusSettings)
+    mcp: McpSettings = field(default_factory=McpSettings)
 
 
 @dataclass(frozen=True)
@@ -213,6 +223,9 @@ def load_settings(path: Path) -> Settings:
         if name == "status":
             values[name] = _status_settings(path, value)
             continue
+        if name == "mcp":
+            values[name] = _mcp_settings(path, value)
+            continue
         if name in ("app_labels", "protected"):
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value) or \
                     (name == "app_labels" and not value):
@@ -224,6 +237,24 @@ def load_settings(path: Path) -> Settings:
             raise ConfigError(f"{path}: '{name}' must be a string")
         values[name] = Path(value).expanduser() if name == "kubeconfig" else value
     return Settings(**values)
+
+
+def _mcp_settings(path: Path, value: Any) -> McpSettings:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: 'mcp' must be a mapping (keys: {', '.join(sorted(_MCP_KEYS))})")
+    found: dict[str, Any] = {}
+    for key, item in value.items():
+        if key not in _MCP_KEYS:
+            raise ConfigError(f"{path}: 'mcp': unknown key '{key}' (allowed: {', '.join(sorted(_MCP_KEYS))})")
+        if key == "environments":
+            if not isinstance(item, list) or not all(isinstance(v, str) and v for v in item):
+                raise ConfigError(f"{path}: 'mcp': 'environments' must be a list of environment names, e.g. [dev]")
+            found[key] = tuple(item)
+        else:
+            if not isinstance(item, bool):
+                raise ConfigError(f"{path}: 'mcp': 'sensitive' must be true or false")
+            found[key] = item
+    return McpSettings(**found)
 
 
 def _status_settings(path: Path, value: Any) -> StatusSettings:
@@ -280,6 +311,9 @@ def load_project(root: Path) -> Project:
     for name in settings.protected:
         if name not in clusters:
             raise ConfigError(f"{settings_path}: '{name}' in 'protected' is not a cluster in {NETWORKS_FILE}")
+    for name in settings.mcp.environments:
+        if name not in clusters:
+            raise ConfigError(f"{settings_path}: '{name}' in 'mcp: environments' is not a cluster in {NETWORKS_FILE}")
     environments = [
         replace(e, protected=True) if isinstance(e, ClusterConfig) and {e.key, e.name} & set(settings.protected) else e
         for e in environments

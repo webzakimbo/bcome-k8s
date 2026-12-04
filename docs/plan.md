@@ -57,12 +57,12 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 - [x] `get PATH [FIELDS]`: one object as data, optionally JSONPath fields
 - [x] `query PATTERN FIELDS`: one row per match across paths, from `workon` patterns and JSONPath; unreadable branches reported per branch
 
-## M5. `bcome mcp` (D36, step 4)
+## M5. `bcome mcp` (D36, step 4) (in progress, branch `m5-mcp`)
 
 - [ ] The optional extra `bcome-eks[mcp]` on the official SDK's low-level server; `bcome mcp` without it stops with an install hint
 - [ ] Serves the five tools as structured content; plugin commands that opt in (`mcp=True`, read-only only)
-- [ ] `mcp:` in `bcome-eks.yml`: `environments` (none served when absent; the command line may only narrow), `sensitive` (log lines, env values, Secret values; off by default)
-- [ ] No `k`/`helm` passthrough; `ask` raises a usage error, `attach` is refused; a fresh `Session` per call, worker threads, cancellation kills kubectl
+- [x] `mcp:` in `bcome-eks.yml`: `environments` (none served when absent; the command line may only narrow), `sensitive` (log lines, env values, Secret values; off by default)
+- [~] No `k`/`helm` passthrough; `ask` raises a usage error, `attach` is refused; a fresh `Session` per call, worker threads, cancellation kills kubectl. Done in the tool core (`mcp_tools.py`, D48): five read-only tools, a fresh session per call, prompts refused; threads and cancellation come with the server
 - [ ] `help mcp`, a guide page, tests with `FakeBackend` and the SDK's in-memory client
 - [ ] Tried on dev with Claude Code through `.mcp.json` (the user's go-ahead first)
 

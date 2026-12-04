@@ -123,6 +123,14 @@ The CLI half of D36's "I want to know something specific" (D47).
 
 - **`query PATTERN [FIELDS…]`** (`_query_data`): the pattern is made absolute from where you are (`selection.absolute`) and resolved with `resolve_many(..., workers=TREE_WORKERS)`; a kind list stands for its objects; each object or container becomes a row of `path` and the fields (`status` by default). Branches that can't be read are listed, the rest still answer.
 
+## Agents (`mcp_tools.py`)
+
+What `bcome mcp` serves (D36, D48), written without the MCP SDK so it is tested on its own.
+
+- **`AgentTools(project, table, backend_factory, only=())`** refuses to start when `mcp: environments` is empty, or when `only` (the command line) names an environment the project doesn't list. It builds its own tree from the project reduced to those clusters and their collections, so other environments don't exist for it: they can't be reached, not merely filtered out.
+- **`specs()`** gives the five tools (`find`, `get`, `query`, `status`, `explain`) with JSON Schemas and descriptions that name the served environments and the path and field grammar. **`call(name, arguments)`** checks the arguments against the schema (the SDK doesn't), then, one call at a time (a lock), reloads the tree so every answer is fresh and runs the data function on a fresh `Session` whose `ask` refuses (`_no_prompt`).
+- **Sensitive data** (`mcp: sensitive`, off by default): `redact` hides Secret values, container environment values and the `last-applied-configuration` annotation in what `get` and `query` read (`builtin._subject(node, redact)`); `explain` reads no logs (`logs=False`) and hides event messages.
+
 ## Status (`findings.py`, `cmd_status`)
 
 `status PATH` reports what isn't OK at and below a place (D45).

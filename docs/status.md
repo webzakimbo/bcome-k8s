@@ -5,7 +5,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 953 pass, coverage 95.7% (gate: 85%).
+- **Tests:** 975 pass, coverage 95.7% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 - **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on seven local branches, stacked, none pushed or merged:
@@ -51,7 +51,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: nothing in progress. M4 is done on branch `m4-query` (off `m3-status`), not merged: `find`, `get` and `query` (D47). Next in the plan: M5, `bcome mcp`, serving the five tools to agents (to confirm with the user).
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M5, `bcome mcp`, on branch `m5-mcp` (off `m4-query`). Step A is done: the `mcp:` settings and a tool core without the SDK (listed environments only, sensitive data hidden, D48). Next the SDK server over stdio; then plugin commands; then docs and a trial on dev (go-ahead first). `mcp==2.3.0` is installed in `.venv` for development.
 
 ## The `ui` mock-ups
 

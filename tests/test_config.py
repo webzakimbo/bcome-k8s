@@ -278,3 +278,34 @@ class TestStatusSettings:
         with pytest.raises(ConfigError, match=message):
             load_settings(self.write(tmp_path, body))
 
+
+class TestMcpSettings:
+    def project(self, tmp_path: Path, settings: str) -> Path:
+        from tests.conftest import NETWORKS_YML
+        (tmp_path / "bcome").mkdir(exist_ok=True)
+        (tmp_path / "bcome" / "networks.yml").write_text(NETWORKS_YML)
+        (tmp_path / "bcome" / "bcome-eks.yml").write_text(settings)
+        return tmp_path
+
+    def test_nothing_served_by_default(self, tmp_path: Path) -> None:
+        mcp = load_project(self.project(tmp_path, "{}\n")).settings.mcp
+        assert (mcp.environments, mcp.sensitive) == ((), False)
+
+    def test_environments_and_sensitive(self, tmp_path: Path) -> None:
+        mcp = load_project(self.project(tmp_path, "mcp:\n  environments: [dev]\n  sensitive: true\n")).settings.mcp
+        assert (mcp.environments, mcp.sensitive) == (("dev",), True)
+
+    def test_an_environment_must_exist(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="'staging' in 'mcp: environments' is not a cluster"):
+            load_project(self.project(tmp_path, "mcp:\n  environments: [staging]\n"))
+
+    @pytest.mark.parametrize("body, message", [
+        ("mcp: [dev]\n", "'mcp' must be a mapping"),
+        ("mcp:\n  nope: 1\n", "unknown key 'nope'"),
+        ("mcp:\n  environments: dev\n", "'environments' must be a list of environment names"),
+        ("mcp:\n  sensitive: yes please\n", "'sensitive' must be true or false"),
+    ])
+    def test_invalid(self, tmp_path: Path, body: str, message: str) -> None:
+        with pytest.raises(ConfigError, match=message):
+            load_settings(self.project(tmp_path, body) / "bcome" / "bcome-eks.yml")
+

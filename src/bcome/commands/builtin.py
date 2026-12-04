@@ -686,12 +686,19 @@ def _get_prepare(args: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
-def _subject(node: Node) -> Subject:
+Redact = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def _subject(node: Node, redact: Redact | None = None) -> Subject:
+    """What fields are read from; `redact` hides what a caller mustn't see (an agent, D48)."""
     env = node.cluster_node.path.lstrip("/") if node.cluster_node else ""
     if isinstance(node, ContainerNode):
-        return Subject.of_container(node.path, node.container, env)
+        c = node.container
+        if redact:
+            c = Container(pod=c.pod, spec=redact(c.spec), state_data=c.state_data, init=c.init)
+        return Subject.of_container(node.path, c, env)
     assert isinstance(node, ResourceNode)
-    return Subject.of_resource(node.path, node.resource, env)
+    return Subject.of_resource(node.path, Resource(redact(node.resource.raw)) if redact else node.resource, env)
 
 
 def cmd_get(session: Session, node: Node, args: dict[str, Any]) -> None:
@@ -765,7 +772,7 @@ def cmd_find(session: Session, node: Node, args: dict[str, Any]) -> None:
     session.out(*out)
 
 
-def _query_data(session: Session, pattern: str, field_texts: list[str]) -> dict[str, Any]:
+def _query_data(session: Session, pattern: str, field_texts: list[str], redact: Redact | None = None) -> dict[str, Any]:
     """One row per object (or container) a pattern matches, with the fields asked for (status by default)."""
     fields = compile_fields(field_texts or ["status"])
     wanted = absolute(session.cwd.path, pattern)
@@ -781,7 +788,7 @@ def _query_data(session: Session, pattern: str, field_texts: list[str]) -> dict[
             continue
         for target in targets:
             if isinstance(target, (ResourceNode, ContainerNode)):
-                subject = _subject(target)
+                subject = _subject(target, redact)
                 rows.append({"path": target.path, **{f.text: value(f, subject, now) for f in fields}})
     return {"pattern": wanted, "fields": [f.text for f in fields], "rows": rows,
             "unreadable": [{"path": p, "error": e.message, "hint": e.hint} for p, e in sorted(unreadable.items())]}

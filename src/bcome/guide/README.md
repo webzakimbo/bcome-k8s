@@ -17,6 +17,7 @@ This guide was installed with `bcome guide`. Re-run `bcome guide --force` after 
 | [Views](07-views.md) | Your own hierarchies in `k8_hierarchy.yml`, as places you can walk and act on |
 | [Plugins](08-plugins.md) | Writing your own commands in Python |
 | [Troubleshooting](09-troubleshooting.md) | Common errors and their fixes |
+| [Agents](10-agents.md) | Serving AI agents with `bcome mcp`: the tools, the limits, the settings |
 
 ## Quick start
 
