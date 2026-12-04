@@ -2,6 +2,12 @@
 
 Last updated: 4 December 2026. Update this file whenever a piece of work starts, finishes or changes direction. It is the first thing to read when resuming. The task list (done, next, waiting) is [plan.md](plan.md).
 
+## This branch: `cli-mcp`
+
+The bcome shell with the MCP surface, and no full-screen interface (4 December 2026). It is `dev-feedback`: release 0.3.1 plus M1–M5 (health as data and `-o json|yaml`, tunnels held by bcome, `status`, `explain`, `@check`, `find`, `get`, `query`, `bcome mcp`), the fixes from the user's test on dev (`environment_timeout`, `explain` at places), and `bcome mcp tools|instructions|call` for agents without an MCP client. The user tested M1–M5 on dev and found them fine. Install from it with `pipx install --force "git+https://github.com/webzakimbo/bcome-k8s.git@cli-mcp"` and `pipx inject bcome-eks "mcp==2.3.0"`.
+
+The full-screen interface and the later redesign (D53–D61) are on the `dev` branch, paused; its status.md says where it stopped. The plans and mock-up for that interface (D38–D42, plan.md M6 onwards, `experiments/ui_mockup/`) are present here as history but are not built on this branch. Dev tags mentioned below were deleted (dev replaced them, D60 on `dev`). Not merged into `main` or released (D52).
+
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.

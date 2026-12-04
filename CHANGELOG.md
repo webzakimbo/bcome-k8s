@@ -8,7 +8,7 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 ## Unreleased
 
-Dev tags carry everything below, for testing before 0.4.0: `v0.4.0.dev1`, then `v0.4.0.dev2` (environments that don't answer are skipped; `explain` works at places). Install with `pipx install --force "git+https://github.com/webzakimbo/bcome-k8s.git@v0.4.0.dev2"`; for `bcome mcp`, add `pipx inject bcome-eks "mcp==2.3.0"`.
+Everything below is on the `cli-mcp` branch: the bcome shell with `bcome mcp`, not released. Install it with `pipx install --force "git+https://github.com/webzakimbo/bcome-k8s.git@cli-mcp"`, then `pipx inject bcome-eks "mcp==2.3.0"` for `bcome mcp`.
 
 **Added**
 
