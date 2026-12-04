@@ -16,6 +16,9 @@ app_labels: [app.kubernetes.io/name, app]
 tunnel_ports:
   "*/store/svc/catalog-api": 18080    # the same local port in every environment
   prod/store/deploy/orders: 19000     # its pods get 19000, 19001, …
+status:
+  restarts: 3
+  pending: 10m
 ```
 
 ## Keys
@@ -30,9 +33,28 @@ tunnel_ports:
 | `request_timeout` | `15s` | kubectl `--request-timeout` for reads. Interactive commands (`logs -f`, `shell`, `tunnel`) have no timeout |
 | `protected` | `[]` | cluster names (or `parent:child` keys) to treat as `protected: true`. Each must exist in `networks.yml` |
 | `app_labels` | `[app.kubernetes.io/name, app, k8s-app]` | label keys that group resources into apps, in order of preference. See [Navigation](05-navigation.md#apps) |
+| `status` | see below | what `status` counts as a problem. See [Status](#status) |
 | `tunnel_ports` | none | the local port `tunnel` uses at a place, when you don't give `PORTS`: path patterns from the top, as `workon` takes them (`*` matches within one segment), to port numbers. The first pattern that matches wins. For a workload or an app, its first pod gets the port and the rest count up from it. Ports you type always win |
 
-`protected` and `app_labels` are lists of strings, and `tunnel_ports` maps paths to numbers; the rest are strings.
+`protected` and `app_labels` are lists of strings, `tunnel_ports` maps paths to numbers, and `status` is a mapping of its own; the rest are strings.
+
+## Status
+
+`status` reports every object whose own health is degraded or broken (the colours `ls` shows), adjusted by these:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `restarts` | `5` | a running pod that has restarted this many times is reported (`Restarting`), though it looks healthy now |
+| `pending` | `5m` | a pod still starting (pending, creating containers, unschedulable) is only reported once it has been at it this long, so rollouts don't look like problems. A duration: `90s`, `10m`, `1h30m` |
+| `ignore` | `[]` | reason codes never reported, e.g. `[NotReady]`. `status -o json` shows each problem's `reason` |
+
+```yaml
+# bcome/bcome-eks.yml
+status:
+  restarts: 3
+  pending: 10m
+  ignore: [Terminating]
+```
 
 ## Protected environments
 

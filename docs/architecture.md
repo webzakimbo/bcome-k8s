@@ -112,6 +112,14 @@ Every place has exactly one path. Nodes are built lazily and cached.
 - **Reading lines:** with `Session.interactive` (a terminal on stdin and stdout, set in `cli.py`) the reader is `shell.tool_reader`: its own prompt, toolbar, `ToolCompleter` and history file. Otherwise it reads through `Session.ask`, which is what tests and piped input use.
 - **Completion:** `kubectl_candidates` (verbs, kinds, names, `kind/name`) reads only the cached `NamespaceStore` and never sends a guessed kind to the cluster. `helm_candidates` offers commands and subcommands and never asks the cluster.
 
+## Status (`findings.py`, `cmd_status`)
+
+`status PATH` reports what isn't OK at and below a place (D45).
+
+- **What it reads** (`_status_resources`): from `/`, a collection or a cluster, every namespace below, loaded in parallel by `tree`'s `_prefetch`; a namespace, `app` or `view` list: that namespace; an app or a kind list: its resources; a resource: itself and what it selects or owns; a view: everything below it; a container: its pod. Each object is keyed by its canonical path (`/env/ns/SHORT/name`), so it is reported once. Places that can't be read are collected, not raised, so the rest are still checked. With a selection (`many="together"`) it is the union.
+- **What it reports** (`findings.findings_for`): the `Finding` of every object with a problem (D43), adjusted by `Settings.status` (`StatusSettings`): a pod still starting (`STARTING` reasons) is dropped until it has been at it longer than `pending`; a healthy-looking pod restarted `restarts` times or more becomes a `Restarting` warning, since its last restart; reasons in `ignore` are dropped. `rank` puts bad before warn, then the longest-standing first, then those with no start time, then by path.
+- **Output:** a table of problem, path, how long and reason, then a count; `-o json|yaml` gives `{path, findings, namespaces, unreadable}`. `-o` is allowed with a selection for `together` commands, which print one result.
+
 ## Tunnels (`tunnels.py`)
 
 `Session.tunnels` is a `Tunnels` registry: the `kubectl port-forward` processes this bcome process holds (D40, D44).

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,7 +28,9 @@ _CLUSTER_KEYS = {
     "profile", "protected", "namespaces",
 }
 _SETTINGS_KEYS = {"kubeconfig", "kubectl_bin", "aws_bin", "helm_bin", "default_region", "request_timeout",
-                  "app_labels", "protected", "tunnel_ports"}
+                  "app_labels", "protected", "tunnel_ports", "status"}
+_STATUS_KEYS = {"restarts", "pending", "ignore"}
+_DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,15 @@ EnvConfig = CollectionConfig | ClusterConfig
 
 
 @dataclass(frozen=True)
+class StatusSettings:
+    """What `status` counts as a problem, beyond each object's own health (D45)."""
+
+    restarts: int = 5  # a running pod restarted this many times is a warning
+    pending: timedelta = timedelta(minutes=5)  # a pod pending for less than this is starting, not a problem
+    ignore: tuple[str, ...] = ()  # reason codes never reported
+
+
+@dataclass(frozen=True)
 class Settings:
     kubeconfig: Path = field(default_factory=lambda: Path.home() / ".kube" / "bcome-eks")
     kubectl_bin: str = "kubectl"
@@ -72,6 +84,7 @@ class Settings:
     app_labels: tuple[str, ...] = ("app.kubernetes.io/name", "app", "k8s-app")
     protected: tuple[str, ...] = ()
     tunnel_ports: tuple[tuple[str, int], ...] = ()  # (absolute path pattern, local port), in file order
+    status: StatusSettings = field(default_factory=StatusSettings)
 
 
 @dataclass(frozen=True)
@@ -197,6 +210,9 @@ def load_settings(path: Path) -> Settings:
         if name == "tunnel_ports":
             values[name] = _tunnel_ports(path, value)
             continue
+        if name == "status":
+            values[name] = _status_settings(path, value)
+            continue
         if name in ("app_labels", "protected"):
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value) or \
                     (name == "app_labels" and not value):
@@ -208,6 +224,34 @@ def load_settings(path: Path) -> Settings:
             raise ConfigError(f"{path}: '{name}' must be a string")
         values[name] = Path(value).expanduser() if name == "kubeconfig" else value
     return Settings(**values)
+
+
+def _status_settings(path: Path, value: Any) -> StatusSettings:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: 'status' must be a mapping (keys: {', '.join(sorted(_STATUS_KEYS))})")
+    found: dict[str, Any] = {}
+    for key, item in value.items():
+        if key not in _STATUS_KEYS:
+            raise ConfigError(f"{path}: 'status': unknown key '{key}' (allowed: {', '.join(sorted(_STATUS_KEYS))})")
+        if key == "restarts":
+            if not isinstance(item, int) or isinstance(item, bool) or item < 1:
+                raise ConfigError(f"{path}: 'status': 'restarts' must be a whole number from 1")
+            found[key] = item
+        elif key == "pending":
+            found[key] = _duration(path, item)
+        else:
+            if not isinstance(item, list) or not all(isinstance(v, str) and v for v in item):
+                raise ConfigError(f"{path}: 'status': 'ignore' must be a list of reason codes, e.g. [NotReady]")
+            found[key] = tuple(item)
+    return StatusSettings(**found)
+
+
+def _duration(path: Path, value: Any) -> timedelta:
+    match = _DURATION_RE.match(str(value)) if isinstance(value, str) and value else None
+    if match is None or not any(match.groups()):
+        raise ConfigError(f"{path}: 'status': 'pending' must be a duration such as 90s, 5m or 1h30m")
+    hours, minutes, seconds = (int(g or 0) for g in match.groups())
+    return timedelta(hours=hours, minutes=minutes, seconds=seconds)
 
 
 def _tunnel_ports(path: Path, value: Any) -> tuple[tuple[str, int], ...]:

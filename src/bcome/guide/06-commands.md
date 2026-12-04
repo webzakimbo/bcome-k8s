@@ -18,6 +18,7 @@
 
 | Command | Where | What it does |
 |---|---|---|
+| `status [PATH] [-o {json,yaml}]` | anywhere | what isn't OK at and below a place, worst first: broken before degraded, the longest-standing first. Each problem has its path (where to look next), how long it has lasted and its reason code. From `/` or an environment it reads every namespace below, in parallel; an environment that can't be read is named and the rest are still checked. What counts as a problem can be tuned in [settings](04-settings.md#status). `-o` gives the findings as data |
 | `describe [PATH]` | a resource or container | `kubectl describe`. On a container, describes its pod |
 | `yaml [PATH]` | a resource or container | the object as YAML, without `managedFields` |
 | `env [PATH] [-o {json,yaml}]` | a pod or container | a container's environment variables; references show as `<secretKeyRef name/key>`, never resolved. `-o` gives the same as data |
@@ -79,7 +80,7 @@ dev shop [3 selected] ❯ workon --clear
 |---|---|
 | runs on each selected target in turn | `describe`, `yaml`, `env`, `decode`, `events`, `exec`, `restart`, `scale`, `trigger`, and plugin commands unless they say otherwise |
 | runs once for each selected namespace, or environment | `k ARGS...`, `helm ARGS...` (namespace); `login` (environment) |
-| runs on all of them at once | `logs`, `tunnel` (one tunnel per pod) |
+| runs on all of them at once | `logs`, `tunnel` (one tunnel per pod), `status` (one report) |
 | is refused, because it needs one place | `shell`, and `k` or `helm` without arguments (the shells) |
 | ignores it | `ls`, `cd`, `go`, `tree`, `reload`, `help`, `workon`, `tunnels`, `exit` |
 

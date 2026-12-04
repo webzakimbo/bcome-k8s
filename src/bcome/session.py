@@ -263,7 +263,7 @@ class Session:
             plural = "s" if len(skipped) != 1 else ""
             self.report(render.info(f"skipped {len(skipped)} target{plural} where '{name}' doesn't apply: "
                                     f"{', '.join(skipped)}"))
-        if args.get("output") and len(runnable) > 1:
+        if args.get("output") and len(runnable) > 1 and mode != "together":  # together prints one result
             raise UsageError("-o needs a single target", hint="Give a path, or narrow the selection with workon.")
         runnable.sort(key=lambda pair: pair[0].protected)  # protected environments last
         changing = command.changes_with(args)

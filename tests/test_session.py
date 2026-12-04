@@ -572,6 +572,56 @@ class TestTunnels:
         assert "went down" in out and h.session.last_exit == 1
 
 
+class TestStatus:
+    """`status` reports only what isn't OK, at and below a place, worst first, each with its path (D45)."""
+
+    def test_a_namespace(self, h: Harness) -> None:
+        out = h.run("status prod/shop")
+        assert "CrashLoopBackOff" in out and "/prod/shop/po/checkout-def" in out
+        assert "checkout-abc" not in out and "1 problem in 1 namespace" in out
+
+    def test_as_data(self, h: Harness) -> None:
+        data = json.loads(h.run("status prod/shop -o json"))
+        assert (data["path"], data["namespaces"], data["unreadable"]) == ("/prod/shop", 1, [])
+        (only,) = data["findings"]
+        assert (only["path"], only["kind"], only["health"], only["reason"]) == (
+            "/prod/shop/po/checkout-def", "Pod", "bad", "CrashLoopBackOff")
+
+    def test_the_whole_estate(self, h: Harness) -> None:
+        data = json.loads(h.run("status / -o json"))
+        assert [x["path"] for x in data["findings"]] == ["/dev/shop/po/checkout-def", "/prod/shop/po/checkout-def"]
+        assert data["namespaces"] == 6
+
+    def test_a_workload_and_the_pods_it_selects(self, h: Harness) -> None:
+        paths = [x["path"] for x in json.loads(h.run("status prod/shop/deploy/checkout -o json"))["findings"]]
+        assert paths == ["/prod/shop/po/checkout-def"]
+
+    def test_an_app(self, h: Harness) -> None:
+        assert "/prod/shop/po/checkout-def" in h.run("status prod/shop/app/checkout")
+
+    def test_nothing_wrong(self, h: Harness) -> None:
+        assert "Nothing wrong in /prod/kong" in h.run("status prod/kong")
+
+    def test_an_environment_that_cant_be_read_is_reported_and_the_rest_go_on(self, h: Harness) -> None:
+        def unreadable() -> list[Any]:
+            raise KubectlError("cluster unreachable", hint="check the VPN")
+        h.session.resolve("/dev").children = unreadable  # type: ignore[method-assign]
+        data = json.loads(h.run("status / -o json"))
+        assert data["unreadable"] == [{"path": "/dev", "error": "cluster unreachable", "hint": "check the VPN"}]
+        assert [x["path"] for x in data["findings"]] == ["/prod/shop/po/checkout-def"]
+        out = h.run("status /")
+        assert "Couldn't read /dev: cluster unreachable" in out and "/prod/shop/po/checkout-def" in out
+
+    def test_a_selection(self, h: Harness) -> None:
+        h.run("workon /dev/kong /prod/shop/deploy/checkout")
+        paths = [x["path"] for x in json.loads(h.run("status -o json"))["findings"]]
+        assert paths == ["/prod/shop/po/checkout-def"]
+
+    def test_the_projects_thresholds(self, project_dir: Path) -> None:
+        (project_dir / "bcome" / "bcome-eks.yml").write_text("status:\n  ignore: [CrashLoopBackOff]\n")
+        assert "Nothing wrong" in Harness(project_dir, cluster_backend()).run("status prod/shop")
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")

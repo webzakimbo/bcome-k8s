@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -242,5 +243,38 @@ class TestTunnelPorts:
                                       "tunnel_ports:\n  x: 70000\n", "tunnel_ports:\n  x: true\n"])
     def test_must_map_paths_to_ports(self, tmp_path: Path, body: str) -> None:
         with pytest.raises(ConfigError, match="tunnel_ports"):
+            load_settings(self.write(tmp_path, body))
+
+
+class TestStatusSettings:
+    def write(self, tmp_path: Path, text: str) -> Path:
+        path = tmp_path / "bcome-eks.yml"
+        path.write_text(text)
+        return path
+
+    def test_defaults(self, tmp_path: Path) -> None:
+        status = load_settings(self.write(tmp_path, "{}\n")).status
+        assert (status.restarts, status.pending, status.ignore) == (5, timedelta(minutes=5), ())
+
+    def test_set(self, tmp_path: Path) -> None:
+        text = "status:\n  restarts: 3\n  pending: 90s\n  ignore: [NotReady, Terminating]\n"
+        status = load_settings(self.write(tmp_path, text)).status
+        assert (status.restarts, status.pending, status.ignore) == (3, timedelta(seconds=90), ("NotReady", "Terminating"))
+
+    @pytest.mark.parametrize("duration, expected", [("45s", 45), ("10m", 600), ("2h", 7200), ("1h30m", 5400)])
+    def test_durations(self, tmp_path: Path, duration: str, expected: int) -> None:
+        status = load_settings(self.write(tmp_path, f"status:\n  pending: {duration}\n")).status
+        assert status.pending == timedelta(seconds=expected)
+
+    @pytest.mark.parametrize("body, message", [
+        ("status: 3\n", "'status' must be a mapping"),
+        ("status:\n  nope: 1\n", "unknown key 'nope'"),
+        ("status:\n  restarts: 0\n", "'restarts' must be a whole number from 1"),
+        ("status:\n  restarts: true\n", "'restarts' must be a whole number from 1"),
+        ("status:\n  pending: soon\n", "'pending' must be a duration"),
+        ("status:\n  ignore: NotReady\n", "'ignore' must be a list of reason codes"),
+    ])
+    def test_invalid(self, tmp_path: Path, body: str, message: str) -> None:
+        with pytest.raises(ConfigError, match=message):
             load_settings(self.write(tmp_path, body))
 

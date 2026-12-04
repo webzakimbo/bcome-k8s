@@ -112,7 +112,8 @@ def format_age(seconds: int) -> str:
     return f"{secs}s"
 
 
-def _parse_time(value: Any) -> datetime | None:
+def parse_time(value: Any) -> datetime | None:
+    """A Kubernetes timestamp, or None if there isn't a valid one."""
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -127,11 +128,11 @@ def _condition(r: Resource, type_: str) -> dict[str, Any]:
 
 
 def _since(condition: dict[str, Any]) -> datetime | None:
-    return _parse_time(condition.get("lastTransitionTime"))
+    return parse_time(condition.get("lastTransitionTime"))
 
 
 def age_since(timestamp: Any, now: datetime | None = None) -> str:
-    started = _parse_time(timestamp)
+    started = parse_time(timestamp)
     if started is None:
         return ""
     now = now or datetime.now(timezone.utc)
@@ -232,7 +233,7 @@ class Resource:
 def _pod_status(r: Resource) -> Status:
     deleted = r.metadata.get("deletionTimestamp")
     if deleted:
-        return Status("Terminating", Health.WARN, "Terminating", _parse_time(deleted))
+        return Status("Terminating", Health.WARN, "Terminating", parse_time(deleted))
     phase = str(r.state.get("phase") or "Unknown")
     if phase == "Succeeded":
         return Status("Completed")
@@ -253,7 +254,7 @@ def _pod_status(r: Resource) -> Status:
         scheduled = _condition(r, "PodScheduled")
         if scheduled.get("status") == "False" and scheduled.get("reason"):
             return Status(phase, Health.WARN, str(scheduled["reason"]), _since(scheduled))
-        return Status(phase, Health.WARN, phase, _parse_time(r.metadata.get("creationTimestamp")))
+        return Status(phase, Health.WARN, phase, parse_time(r.metadata.get("creationTimestamp")))
     ready = sum(1 for s in statuses if s.get("ready"))
     if statuses and ready == len(statuses):
         return Status(f"Running {ready}/{len(statuses)}", Health.OK)
@@ -404,7 +405,7 @@ class Container:
             reason = str(term.get("reason") or "Terminated")
             if term.get("exitCode", 1) == 0:
                 return Status(reason)
-            return Status(reason, Health.BAD, reason, _parse_time(term.get("finishedAt")))
+            return Status(reason, Health.BAD, reason, parse_time(term.get("finishedAt")))
         return Status("Unknown")
 
 

@@ -14,7 +14,8 @@ from rich.text import Text
 from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig
 from bcome.errors import Aborted, BcomeError, KubectlError, NotFoundError, UsageError
-from bcome.k8s.model import Container, Health, Resource, Status, resolve_kind, short_image
+from bcome.findings import findings_for
+from bcome.k8s.model import Container, Health, Resource, Status, format_age, resolve_kind, short_image
 from bcome.selection import absolute, covers, resolve_many
 from bcome.session import ExitRequested, Session
 from bcome.toolshell import HELM, KUBECTL, Tool, run_tool, run_tool_shell
@@ -657,6 +658,101 @@ def cmd_decode(session: Session, node: Node, args: dict[str, Any]) -> None:
     else:
         session.out(render.title("secret", node.path), Text(""),
                     render.key_values([(k, Text(_shown(v))) for k, v in values.items()]))
+
+
+def _status_resources(session: Session, nodes: list[Node]) -> tuple[list[tuple[str, Resource]], set[str],
+                                                                  dict[str, BcomeError]]:
+    """Every object `status` looks at from these places, by its canonical path; the namespaces read; and the
+    places that couldn't be read (an environment that can't be reached doesn't stop the rest)."""
+    pairs: dict[str, Resource] = {}
+    namespaces: set[str] = set()
+    unreadable: dict[str, BcomeError] = {}
+
+    def add(r: Resource, ns: NamespaceNode | None) -> None:
+        if ns is not None:
+            namespaces.add(ns.path)
+            pairs.setdefault(f"{ns.path}/{r.kind.short}/{r.name}", r)
+
+    def add_namespace(ns: NamespaceNode) -> None:
+        try:
+            present = ns.store.present()
+        except BcomeError as exc:
+            unreadable[ns.path] = exc
+            return
+        namespaces.add(ns.path)
+        for _, items in present:
+            for r in items:
+                add(r, ns)
+
+    def namespaces_under(node: Node) -> list[NamespaceNode]:
+        if node.path in unreadable:
+            return []
+        if isinstance(node, ClusterNode):
+            return [c for c in node.children() if isinstance(c, NamespaceNode)]
+        return [ns for child in node.children() for ns in namespaces_under(child)]
+
+    for node in nodes:
+        if isinstance(node, (GroupNode, ClusterNode)):
+            unreadable.update(_prefetch(session, node, depth=99))
+            for ns in namespaces_under(node):
+                add_namespace(ns)
+        elif isinstance(node, NamespaceNode):
+            add_namespace(node)
+        elif isinstance(node, (AppsNode, ViewsNode)):
+            add_namespace(node.namespace)
+        elif isinstance(node, AppNode):
+            for r in node.members():
+                add(r, node.namespace_node)
+        elif isinstance(node, KindNode):
+            for r in node.resources():
+                add(r, node.namespace_node)
+        elif isinstance(node, ContainerNode):
+            add(node.pod, node.namespace_node)
+        else:  # a resource and what it selects or owns, or a view and everything below it
+            waiting = [node]
+            while waiting:
+                current = waiting.pop(0)
+                if isinstance(current, ResourceNode):
+                    add(current.resource, current.namespace_node)
+                    if current is node:
+                        waiting += [c for c in current.children() if isinstance(c, ResourceNode)]
+                elif not isinstance(current, ContainerNode):
+                    waiting += current.children()
+    return list(pairs.items()), namespaces, unreadable
+
+
+def _status_data(session: Session, nodes: list[Node]) -> dict[str, Any]:
+    pairs, namespaces, unreadable = _status_resources(session, nodes)
+    found = findings_for(pairs, session.root.project.settings.status, session.now())
+    return {"path": nodes[0].path if len(nodes) == 1 else [n.path for n in nodes],
+            "findings": [x.to_dict() for x in found], "namespaces": len(namespaces),
+            "unreadable": [{"path": p, "error": e.message, "hint": e.hint} for p, e in sorted(unreadable.items())],
+            "_found": found}
+
+
+def cmd_status(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """What isn't OK at and below a place (or a selection), worst first, each with the path to look at next."""
+    nodes = session.targets or [node]
+    data = _status_data(session, nodes)
+    found = data.pop("_found")
+    if args["output"]:
+        _emit(session, data, args["output"])
+        return
+    where = nodes[0].path if len(nodes) == 1 else "the selection"
+    for item in data["unreadable"]:
+        session.report(render.warning(f"Couldn't read {item['path']}: {item['error']}"
+                                      + (f" ({item['hint']})" if item["hint"] else "")))
+    count = data["namespaces"]
+    namespaces = f"{count} namespace{'s' if count != 1 else ''}"
+    if not found:
+        session.out(render.success(f"Nothing wrong in {where} ({namespaces})."))
+        return
+    now = session.now()
+    rows = [[render.status_text(x.status), Text(x.path, "bc.key"),
+             format_age(int((now - x.status.since).total_seconds())) if x.status.since else "",
+             Text(x.status.reason if x.status.reason != x.status.text else "", "bc.muted")] for x in found]
+    session.out(render.title("status", where), render.table(["PROBLEM", "PATH", "FOR", "REASON"], rows),
+                render.info(f"    {len(found)} problem{'s' if len(found) != 1 else ''} in {namespaces}"))
 
 
 def _event_records(node: Node, warnings_only: bool) -> list[dict[str, Any]]:
@@ -1321,6 +1417,8 @@ def build_table() -> CommandTable:
         Command("decode", "Show a Secret's values decoded from base64", "Inspect", cmd_decode,
                 (PATH, Param("key", "Print only this key's value", short="-k", completes=_secret_keys), OUTPUT),
                 aliases=("read",), applies=kinds("Secret"), where="a secret"),
+        Command("status", "What isn't OK here and below, worst first", "Inspect", cmd_status, (PATH, OUTPUT),
+                many="together"),
         Command("events", "Recent events, oldest first", "Inspect", cmd_events,
                 (PATH, Param("warnings", "Warnings only", flag=True, short="-w"), OUTPUT),
                 applies=lambda n: in_cluster(n) and not isinstance(n, KindNode),

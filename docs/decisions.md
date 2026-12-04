@@ -289,3 +289,14 @@ Decided on 4 December 2026, while building the first part of D40 (M2 in plan.md)
 - **Fixed local ports are a setting:** `tunnel_ports` in `bcome-eks.yml` maps path patterns (as `workon` takes them) to local ports, so bookmarks and local config keep working across sessions and environments. Typed ports win; a workload's pods count up from its port.
 - **A service tunnel heals itself, a pod tunnel doesn't:** kubectl's port-forward to a service ends when the pod it picked goes, but the service is still there, so bcome reconnects it in the background with backoff (`reconnecting`, then `up`, counting reconnects). A pod tunnel is about that pod: when it goes, the tunnel is `down`, and `tunnels restart N` moves it to a pod of the same workload or app, on the same local port, saying which. Moving silently would change what a debugging session is looking at.
 
+## D45. `status`: problems only, worst first, tunable per project
+
+Decided on 4 December 2026, building M3 (plan.md) on D36 and D43. The MCP report left open where thresholds live and what counts as a problem.
+
+- **Only what isn't OK.** `status PATH` lists findings (D43) at and below a place, each with its canonical path, how long it has lasted and its reason, so a healthy estate gives one line and a broken one a ranked list. Bad before warn; within each, the longest-standing first (the oldest problem is usually the cause), then by path.
+- **Thresholds are project settings, under `status:` in `bcome-eks.yml`** (D12), with defaults that suit most teams: `restarts: 5` (a pod that keeps restarting is reported though it looks healthy now), `pending: 5m` (a pod still starting is not a problem during a rollout), `ignore: []` (reason codes a team never wants to see). They live under `status:` rather than `mcp:` because the CLI, `ui` and agents all use them.
+- **Each object's own health stays as it is.** Thresholds change what `status` reports, not what `ls` shows: `ls` is a picture of now, `status` is a judgement.
+- **Reading is broad and doesn't stop:** from `/` it reads every namespace in parallel, as `tree` does; a place that can't be read is named, the rest are still checked.
+- **Not yet:** repeated warning events cost one more kubectl call per namespace, so they come with `explain`, which looks at one thing. Custom resources and what changed recently are later (plan.md).
+- **A new built-in name.** A project plugin already named `status` or `explain` no longer loads, since built-ins can't be shadowed (D11); the changelog says so.
+
