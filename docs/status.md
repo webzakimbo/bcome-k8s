@@ -6,22 +6,9 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
 - **Tests:** 1208 pass, coverage 95.6% (gate: 85%).
-- **Version:** the last release is `0.3.1` (`v0.3.1`); the first was `v0.2.0`. Releases follow `docs/development.md#releasing`. Dev tag `v0.4.0.dev1` (4 December, on `m5-mcp`, pushed as a tag only) carries M1–M5 for testing on the user's other machine, where the client project is. Testing is under way there: fixes from it are on branch `dev-feedback` (off `m5-mcp`), listed in plan.md, and tagged `v0.4.0.dev2` (pushed as a tag only). `v0.4.0.dev3` (on `m6-ui`) adds `bcome mcp call` and the first `ui`. `v0.4.0.dev4` (on `m7-ui`) adds running commands from `ui`, `?` and refresh (D54, D55). `v0.4.0.dev5` (on `m7-ui`) adds the logs, kubectl and Helm panes and plugin panels (D56–D58). `v0.4.0.dev6` adds `ui=` per call and testing it in projects (D59).
+- **Version:** the last release is `0.3.1` (`v0.3.1`); the first was `v0.2.0`. Releases follow `docs/development.md#releasing`. Unreleased work (M1–M7, D36 onwards, version `0.4.0.dev6`) is on the long-running branch `dev` on GitHub, which other machines install from; dev tags are not cut, and the six cut earlier were deleted (D60).
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
-- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on eleven local branches, stacked, none pushed or merged:
-  1. `research/mcp` (off `main`): the MCP research and D36.
-  2. `palette-base-tones` (off 1): Solarized's base tones in `PALETTE` (D37), with its test. The only code change.
-  3. `research/full-screen-interface` (off 2): the full-screen interface research, D38–D42, and [plan.md](plan.md).
-  4. `m1-data-layer` (off 3): M1, health as data and `-o json|yaml` (D43).
-  5. `m2-tunnels` (off 4): M2, tunnels held by bcome (D44).
-  6. `m3-status` (off 5): M3, `status`, `explain` and `@check` (D45, D46).
-  7. `m4-query` (off 6): M4, `find`, `get` and `query` (D47).
-  8. `m5-mcp` (off 7): M5, `bcome mcp` (D48, D49). Tagged `v0.4.0.dev1`.
-  9. `dev-feedback` (off 8): fixes from testing the dev tag, and agent tools from a shell (D50–D52).
-  10. `m6-ui` (off 9): M6, the first `bcome ui` (D53).
-  11. `m7-ui` (off 10): M7, the node page and panes (D54 onwards).
-
-  Work from branch 11, which contains the others. This work is not to be merged into `main` or released (D52): it stays on branches, tagged as dev versions for testing, and may be forked.
+- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. All work since then is on `dev` (pushed to GitHub, the long-running development branch): work there, push there. It grew from eleven stacked local branches (`research/mcp` … `m7-ui`), kept locally for history. This work is not to be merged into `main` or released (D52), and may be forked.
 
 ### Done
 

@@ -436,3 +436,11 @@ Decided on 4 December 2026, from a review of the plugin guide by an agent upgrad
 - **`PluginSession.ui_surface(line)` and `run_in_ui(line)`:** where `bcome ui` would run a line, and running it that way (captured, questions and `ctx.lines` from `answers`, `ctx.attach` refused), without Textual. Projects test their declarations where their plugins live. The runner's surface for the output pane is called `"pane"`, the plugin word.
 - **The guide names `bcome ui`,** matching its messages, and says what `sys.stdin.isatty()` gives in each place and what agents can't do (questions, `ctx.lines`, `ctx.attach`).
 
+## D60. One long-running `dev` branch; no dev tags
+
+Decided by the user on 4 December 2026. Dev tags (`v0.4.0.dev1`–`dev6`) were cut so another machine could install a fixed point; with a tag per step they piled up. Instead:
+
+- **Work is pushed to `dev` on GitHub** and other machines install from it (`@dev`). It holds everything since 0.3.1; the stacked local branches it grew from stay only as local history.
+- **No dev tags.** The six were deleted from GitHub and locally. Releases (`vX.Y.Z` with a GitHub release) are unchanged, and still not made from this work (D52).
+- **Before each push:** the suite passes and the diff is checked for private names, as for tags.
+

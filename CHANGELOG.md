@@ -8,7 +8,7 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 ## Unreleased
 
-Dev tags carry everything below, for testing (this line of work is not released, D52): `v0.4.0.dev1`; `v0.4.0.dev2` (environments that don't answer are skipped; `explain` works at places); `v0.4.0.dev3` (`bcome mcp call` without an MCP client; the first `ui`); `v0.4.0.dev4` (`ui` runs commands, `?`, refresh); `v0.4.0.dev5` (`ui`'s logs and kubectl panes, plugin panels, the guide on extras and plugins in `ui`); `v0.4.0.dev6` (`ui=` per call, `PluginSession.ui_surface` and `run_in_ui`, the plugin guide's gaps closed). Install with `pipx install --force "git+https://github.com/webzakimbo/bcome-k8s.git@v0.4.0.dev6"`; for `bcome mcp`, add `pipx inject bcome-eks "mcp==2.3.0"`; for `ui`, `pipx inject bcome-eks "textual==8.2.8"`.
+Everything below is on the long-running `dev` branch, not released (D52, D60). Install it with `pipx install --force "git+https://github.com/webzakimbo/bcome-k8s.git@dev"`; for `bcome mcp`, add `pipx inject bcome-eks "mcp==2.3.0"`; for `ui`, `pipx inject bcome-eks "textual==8.2.8"`.
 
 **Added**
 

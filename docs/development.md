@@ -112,7 +112,7 @@ There is no PyPI release. Releases are git tags on `git@github.com:webzakimbo/bc
 4. Tag and publish: `git tag -a vX.Y.Z -m "bcome X.Y.Z"`, `git push origin vX.Y.Z`, then `gh release create vX.Y.Z --title "bcome X.Y.Z" --notes-file <that changelog section>`.
 5. Versioning: bump MINOR when the plugin API or a command changes, PATCH for fixes, and MAJOR when a plugin or project file written for the previous release would stop working. Projects can then tell from the version whether their plugins will run.
 
-Until a release is cut, `main` may carry `X.Y.Z.dev0`. A dev tag for testing on another machine (`vX.Y.Z.devN`) sets that version in `pyproject.toml` and `src/bcome/__init__.py`, says so under `## Unreleased` in the changelog, and is pushed as a tag only (`git push origin vX.Y.Z.devN`), with no GitHub release; the guide keeps naming the last release. If PyPI is blocked, install from a clone checked out at the tag: `UV_OFFLINE=1 pipx install --force --python "$(uv python find --managed-python 3.12)" <clone>`.
+Until a release is cut, `main` may carry `X.Y.Z.dev0`. Unreleased work is pushed to the long-running `dev` branch and installed from it on other machines (`pipx install --force "git+https://github.com/webzakimbo/bcome-k8s.git@dev"`); no dev tags are cut (D60). Push `dev` only when the suite passes and the diff has been checked for private names. If PyPI is blocked, install from a clone checked out at the branch: `UV_OFFLINE=1 pipx install --force --python "$(uv python find --managed-python 3.12)" <clone>`.
 
 ## Debugging
 
