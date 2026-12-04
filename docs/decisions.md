@@ -360,3 +360,10 @@ Decided by the user on 4 December 2026, from testing the dev tag: at an environm
 - **At an object or container** it is unchanged. The MCP tool of the same name takes places too, with the same limits on sensitive data.
 - **The principle, recorded:** every command is offered by `help` and completion exactly where it works (the definition of done, item 2). When a user expects a command somewhere, consider making it work there rather than leaving it absent.
 
+## D52. This line of work stays on a branch; agents get the tools from a shell too
+
+Decided by the user on 4 December 2026, after testing `v0.4.0.dev2` on dev.
+
+- **Not merged into `main`, not released.** M1–M5 and what follows (the full-screen interface) stay on their own branches, tagged as dev versions when there is something to try, and may be forked into a separate project. Two reasons: serving agents beyond dev and uat needs the security team's approval, and the full-screen interface (D38–D41) is designed for iTerm2, so it makes bcome Mac-only. `main` stays the general, released bcome. Sessions must not merge or release this work without being asked.
+- **`bcome mcp tools | instructions | call TOOL [JSON]`:** the agent tools from a shell, with the same limits, for agents without an MCP client (the user's machine with the client project has none, and used a client script). It calls `AgentTools` directly, so it needs neither the SDK nor the protocol; the answer is JSON on stdout, and exit statuses tell a tool error (1) from a usage problem (2), as the user's script did.
+

@@ -21,7 +21,7 @@ Order: data layer, then tunnels in the shell (useful on their own), then the MCP
 - [x] Solarized base tones in `PALETTE` (D37). Branch `palette-base-tones`
 - [x] Full-screen interface research (iTerm2, Python frameworks, UX principles, mddog, ACP) and decisions D38–D42. `reports/bcome full-screen interface.md`, branch `research/full-screen-interface`
 - [x] Three mock-ups of `ui` in Textual over invented data: list and details (rejected: it blurred "where am I"), the node page, then the kubectl pane, tunnels, splits and chat. The last is in `experiments/ui_mockup/` (see its README)
-- [ ] Merge the three stacked branches into `main` (needs the user's go-ahead; nothing is pushed)
+- [x] ~~Merge into `main`~~: not wanted. This work stays on branches, tagged as dev versions, possibly forked (D52)
 
 ## M1. The data layer (done, branch `m1-data-layer`)
 
@@ -74,7 +74,9 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [x] `find` hung on an unreachable environment: commands that read several environments now skip one after `environment_timeout` and kill its calls (D50)
 - [x] Install problems on that machine (Homebrew Python refused by uv; `pipx --force` ignoring `--python`): troubleshooting page and README
 - [x] `find` was in the menus. `explain` wasn't offered at an environment, where the user ran it after `status`: it now works wherever `status` does, explaining the worst problems there (D51)
-- [ ] The rest of the checklist (status, query, tunnels, `bcome mcp` with Claude Code)
+- [x] The rest of the checklist: all fine on dev, MCP through a stdio client script (no MCP client on that machine); see status.md, Verified
+- [x] `bcome mcp tools|instructions|call`: the tools without an MCP client, built in (D52); the user's script, `bcome-agent`, did this from outside
+- [x] Install troubleshooting: `PIPX_DEFAULT_PYTHON` for machines whose default Python uv refuses
 
 ## M6. A spike of `ui` in a real iTerm2 (D38)
 

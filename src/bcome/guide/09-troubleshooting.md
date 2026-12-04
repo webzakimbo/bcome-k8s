@@ -33,6 +33,8 @@ Run any command with `bcome --debug` to see each kubectl and aws call, its exit 
 | `Broken Python installation, platform.mac_ver() returned an empty value` | pipx creates the environment with uv, which refuses some Homebrew Python builds | install with a Python uv manages: `uv python install 3.12`, then `pipx install --python "$(uv python find --managed-python 3.12)" "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"` |
 | `--python is ignored when --force is passed` → `A virtual environment already exists` | pipx won't change an existing install's Python with `--force` | `pipx uninstall bcome-eks`, then the install above without `--force`. Your project and settings are untouched |
 
+To avoid both for good, tell pipx which Python to use: add `export PIPX_DEFAULT_PYTHON="$(uv python find --managed-python 3.12)"` to your shell profile (`~/.zshrc`), open a new terminal, and `pipx install --force "git+…@vX.Y.Z"` works from then on.
+
 ## Another tool stops working after you edit the project
 
 A tool that shares the project may reject keys it doesn't know. If it fails with `Unexpected value for key 'protected'` (or `namespaces`), move that setting out of `networks.yml`: use `protected: [prod]` in `bcome/bcome-eks.yml` instead. See [Project layout](02-project-layout.md#sharing-a-project-with-other-tools).

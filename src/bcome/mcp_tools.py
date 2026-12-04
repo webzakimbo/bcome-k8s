@@ -86,6 +86,13 @@ class AgentTools:
                 waiting += node.children()
         return found
 
+    @property
+    def instructions(self) -> str:
+        """What the server tells an agent about itself, once."""
+        return (f"bcome: read-only answers about Kubernetes environments as this team describes them "
+                f"({', '.join(self.environments)}). When something is wrong, call status first, then explain "
+                f"the paths it names. find turns a name into a path; query asks one question of many places.")
+
     def specs(self) -> list[ToolSpec]:
         served = f"Environments served: {', '.join(self.environments)}; nothing else exists here."
         return [

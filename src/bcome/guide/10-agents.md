@@ -29,6 +29,19 @@ The agent's client starts `bcome mcp` itself and talks to it over stdin and stdo
 
 `bcome mcp --only dev` serves fewer environments than the project lists; it can't serve more. The server uses your AWS credentials, as bcome always does: log in first (`bcome dev login`). An agent can't log in for you: when the session expires, its calls fail with the usual hint and you log in again.
 
+## Without an MCP client
+
+An agent that can run shell commands but has no MCP client can use the same tools, with the same limits, through `bcome mcp` itself. It needs no MCP SDK:
+
+```sh
+bcome mcp tools                                   # the tools and their arguments, as JSON
+bcome mcp instructions                            # how to use them
+bcome mcp call status '{"path": "/dev"}'          # call one; the answer is JSON on stdout
+echo '{"term": "checkout"}' | bcome mcp call find # or the arguments on stdin
+```
+
+The exit status is 0 for an answer, 1 when the tool reports a problem (its message is on stderr), and 2 for a usage problem. `--only ENV` narrows what is served, as for `bcome mcp`.
+
 ## What an agent can and can't do
 
 bcome enforces these itself; they don't depend on the agent or its client behaving:

@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 
@@ -26,7 +27,7 @@ from bcome.ui.theme import make_console as theme_console
 USAGE = "bcome [--root PATH] [--debug] [PATH] [COMMAND [ARGS...]]"
 PLUGINS_DIR = "plugins"
 CLI_ONLY_COMMANDS = frozenset({"guide", "mcp"})  # not shell commands: environments can't take these names
-MCP_USAGE = "bcome mcp [--only ENV[,ENV...]]"
+MCP_USAGE = "bcome mcp [--only ENV[,ENV...]] [tools | instructions | call TOOL [JSON_ARGS]]"
 MCP_INSTALL = 'pipx inject bcome-eks "mcp==2.3.0"'  # or install bcome-eks[mcp]
 
 HELP = f"""\
@@ -41,6 +42,7 @@ usage: {USAGE}
   bcome help                     list the commands; COMMAND --help explains one
   bcome guide                    install the developer guide into ./docs/bcome
   bcome mcp                      serve AI agents over MCP (read-only; see the guide's Agents page)
+  bcome mcp call status '{{}}'     the same tools without an MCP client (also: mcp tools, mcp instructions)
 
 options:
   --root PATH   project directory containing bcome/networks.yml
@@ -175,24 +177,61 @@ def _interactive(session: Session) -> int:
 def _mcp(project: Project, table: CommandTable, args: list[str], err: Console) -> int:
     """Serve agents over stdio (D36, D48). stdout carries only the protocol; messages go to stderr."""
     only: tuple[str, ...] = ()
+    words: list[str] = []
     while args:
         word = args.pop(0)
         if word == "--only" and args:
             only = tuple(name for name in args.pop(0).split(",") if name)
         elif word.startswith("--only="):
             only = tuple(name for name in word.split("=", 1)[1].split(",") if name)
-        else:
+        elif word.startswith("-") or (not words and word not in ("tools", "instructions", "call")):
             err.print(render.error(UsageError(f"Unexpected argument '{word}'", hint=f"usage: {MCP_USAGE}")))
             return 2
+        else:
+            words.append(word)
     from bcome.mcp_tools import AgentTools
     try:
         tools = AgentTools(project, table, backend_factory=lambda cluster: _backend(project.settings, cluster, None),
                            only=only)
+        if words:
+            return _mcp_once(tools, words, err)
         from bcome.mcp_server import serve
         serve(tools)
     except ImportError:
         err.print(render.error(UsageError("bcome mcp needs the mcp extra", hint=f"Install it: {MCP_INSTALL}")))
         return 1
+    except BcomeError as exc:
+        err.print(render.error(exc))
+        return 1
+    return 0
+
+
+def _mcp_once(tools: Any, words: list[str], err: Console) -> int:
+    """`bcome mcp tools | instructions | call TOOL [JSON_ARGS]`: the agents' tools from a shell, with the same
+    limits and no MCP client or SDK (D52). JSON on stdout; 1 for a tool error, 2 for a usage problem."""
+    import json
+    command, rest = words[0], words[1:]
+    if command == "instructions":
+        print(tools.instructions)
+        return 0
+    if command == "tools":
+        print(json.dumps([{"name": s.name, "title": s.title, "description": s.description,
+                           "inputSchema": s.input_schema} for s in tools.specs()], indent=2))
+        return 0
+    if not rest:
+        err.print(render.error(UsageError("Which tool?", hint=f"usage: {MCP_USAGE}")))
+        return 2
+    raw = rest[1] if len(rest) > 1 else ("{}" if sys.stdin.isatty() else sys.stdin.read())
+    try:
+        arguments = json.loads(raw) if raw.strip() else {}
+    except json.JSONDecodeError as exc:
+        err.print(render.error(UsageError(f"The arguments aren't JSON: {exc}", hint="Pass an object: '{\"path\": \"/dev\"}'")))
+        return 2
+    if not isinstance(arguments, dict):
+        err.print(render.error(UsageError("The arguments must be a JSON object", hint="'{\"path\": \"/dev\"}'")))
+        return 2
+    try:
+        print(json.dumps(tools.call(rest[0], arguments), indent=2, default=str))
     except BcomeError as exc:
         err.print(render.error(exc))
         return 1

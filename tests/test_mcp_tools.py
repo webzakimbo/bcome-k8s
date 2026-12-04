@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import io
+import json
 from pathlib import Path
+from typing import Any
 import pytest
 
 from bcome.commands.builtin import build_table
@@ -243,4 +246,49 @@ class TestPluginCommands:
         (project_dir / "bcome" / "plugins" / "w.py").write_text(body)
         errors = load_plugins(project_dir / "bcome" / "plugins", build_table())
         assert any("mcp=True is for commands that only read" in e.message for e in errors)
+
+
+class TestWithoutAnMcpClient:
+    """`bcome mcp tools|instructions|call`: the same tools and limits, for agents with only a shell (D52)."""
+
+    @pytest.fixture()
+    def run(self, project_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Any:
+        from bcome import cli
+        (project_dir / "bcome" / "bcome-eks.yml").write_text("mcp:\n  environments: [dev]\n")
+        fake = cluster_backend()
+        monkeypatch.setattr(cli, "make_backend", lambda settings, cluster: fake)
+
+        def run(*args: str, stdin: str | None = None) -> tuple[int, str, str]:
+            if stdin is not None:
+                monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
+            code = cli.main(["--root", str(project_dir), "mcp", *args])
+            captured = capsys.readouterr()
+            return code, captured.out, captured.err
+        return run
+
+    def test_tools(self, run: Any) -> None:
+        code, out, _ = run("tools")
+        assert code == 0 and [t["name"] for t in json.loads(out)] == ["find", "get", "query", "status", "explain"]
+        assert "inputSchema" in json.loads(out)[0]
+
+    def test_instructions(self, run: Any) -> None:
+        code, out, _ = run("instructions")
+        assert code == 0 and "/dev" in out and "status first" in out
+
+    def test_call(self, run: Any) -> None:
+        code, out, _ = run("call", "status", '{"path": "/dev/shop"}')
+        assert code == 0 and [x["path"] for x in json.loads(out)["findings"]] == ["/dev/shop/po/checkout-def"]
+
+    def test_arguments_on_stdin(self, run: Any) -> None:
+        code, out, _ = run("call", "get", stdin='{"path": "/dev/shop/deploy/checkout", "fields": ["status"]}')
+        assert code == 0 and json.loads(out)["fields"] == {"status": "2/2"}
+
+    def test_a_tool_error_is_status_1(self, run: Any) -> None:
+        code, _, err = run("call", "get", '{"path": "/prod/shop"}')
+        assert code == 1 and "No 'prod'" in err
+
+    def test_setup_problems_are_status_2(self, run: Any) -> None:
+        assert run("call", "status", "{nope")[0] == 2
+        assert run("call")[0] == 2
+        assert run("call", "status", "[1]")[0] == 2
 

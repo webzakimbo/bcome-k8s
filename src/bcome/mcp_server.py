@@ -37,10 +37,7 @@ def build_server(tools: AgentTools) -> Any:
         text = json.dumps(data, default=str)
         return types.CallToolResult(content=[types.TextContent(text=text)], structuredContent=json.loads(text))
 
-    instructions = (f"bcome: read-only answers about Kubernetes environments as this team describes them "
-                    f"({', '.join(tools.environments)}). When something is wrong, call status first, then explain "
-                    f"the paths it names. find turns a name into a path; query asks one question of many places.")
-    return Server("bcome", version=__version__, instructions=instructions,
+    return Server("bcome", version=__version__, instructions=tools.instructions,
                   on_list_tools=list_tools, on_call_tool=call_tool)
 
 
