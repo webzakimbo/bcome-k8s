@@ -43,7 +43,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M7, the node page and panes, on branch `m7-ui` (off `m6-ui`). Done: running commands from the page (D54): the bar and `:`, output in a pane, prompts as a dialog, terminal commands stepping aside; checked in a pseudo-terminal. Done too: the behaviour contract (`page.KEYS` drives the bindings, key bar, `?` and a test per key). And the header (D55): problems below, refresh with age and staleness (`ui: refresh`), the breadcrumb. And the logs pane (D56): following beside other commands, `p` pause with a count, `x` close, `ctrl+c` for streaming commands. And the kubectl and Helm pane (D57): the `k` shell beside the page, scope following both ways. And plugin panels (D58): `ui="panel"` with `ctx.lines`, the session lent between lines. And `ui` per call with testing of it in projects (D59). M7's remaining items: output linked to the tree in the kubectl pane, kubectl history across sessions. M6 was tried by the user in iTerm2 (all good). This work stays on branches (D52).
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: rethinking after M7 (D61): the app replaces the shell, in any terminal; a layer between commands and front-ends so no shell text reaches the app; a grouped menu modal; one work area of tabs; consoles (kubectl, Helm, plugins, custom) and terminal programs inside the app. Plan rewritten as A0–A5; next is A0's parity checklist, to agree with the user before building. All work is on the `dev` branch (D60).
 
 ## The `ui` mock-ups
 

@@ -10,7 +10,7 @@ bcome gains three surfaces on one foundation:
 
 1. **A data layer** that returns nodes, objects and health findings (with reasons and since-times) as data, which every surface draws from.
 2. **`bcome mcp`** (D36): read-only tools for AI agents, shaped around "something specific" (`find`, `get`, `query`) and "what's wrong" (`status`, `explain`).
-3. **`bcome ui`** (D38–D42): a full-screen, mouse-driven, live interface on Textual for iTerm2: the node page, kubectl and Helm panes, tunnels held by bcome with a running list, programs in a split, and an inline AI chat over ACP that uses `bcome mcp` as its tools.
+3. **The bcome app** (D38–D42, reshaped by D61): `bcome` opens a full-screen, mouse-driven, live app on Textual that replaces the shell, in any terminal: the place and what's below, a grouped command menu, one work area of tabs (output, logs, consoles for kubectl, Helm and plugins, terminal programs), tunnels held by bcome, and an inline AI chat over ACP that uses `bcome mcp` as its tools. The one-off CLI stays for scripts and agents.
 
 Order: data layer, then tunnels in the shell (useful on their own), then the MCP tools and server, then `ui`, then the chat. The order is a proposal, to confirm with the user when starting each milestone.
 
@@ -87,7 +87,7 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [x] Light and dark: from `COLORFGBG` at start, `t` to switch (D53). Following iTerm2's theme changes live (DSR 996, DECSET 2031) later
 - [x] One node page over the real tree; the outcome so far recorded as D53
 
-## M7. `ui`: the node page and panes (D39) (in progress, branch `m7-ui`)
+## M7. `ui`: the node page and panes (D39) (stopped for D61; what remains moves to A1–A5)
 
 - [x] Run commands from the page: the bar's commands clickable, `:` to type one, output in a pane beside BELOW, a prompt as a dialog, commands that need the terminal stepping aside (`Command.terminal`) (D54)
 
@@ -100,13 +100,48 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [x] Plugin surfaces: `@command(..., ui=)` with the default, `"panel"` and `"terminal"` (D54, D58; `ctx.lines` for consoles)
 - [x] `bcome.testing` runs commands as `ui` would (`ui_surface`, `run_in_ui`, D59) without Textual; guide page; `help ui`
 
-## M8. `ui`: the running list and splits (D40, D41)
+## M8. ~~`ui`: the running list and splits (D40, D41)~~ superseded by A1–A5 (D61)
 
-- [ ] The `⇄ N` indicator and the running list over the M2 registry, with log follows and plugin processes
-- [ ] The terminal opener: a command template setting in `bcome-eks.yml`; on iTerm2 a split through `osascript` or iTerm2's Python API; stepping aside otherwise
-- [ ] `exec -it`, `kubectl edit` and plugin `ui="terminal"` open through it
+Its parts move: the running list into A3 (the work area holds what runs), terminal programs into A4.
 
-## M9. The AI chat (D42)
+## A0. Principles and the parity checklist (D61)
+
+- [x] Principles recorded (D61); dev tags replaced by the `dev` branch (D60)
+- [ ] The parity checklist: everything a person does in the shell, and where it lives in the app. To start from: typing a path to go anywhere (with completion and history), `cd -`, `ls` and `tree`, `workon` selections (visible while set), `help` and `guide`, `login`, protected confirmations, `go`/`find` with several matches, `tunnel` and `tunnels`, `logs`, `shell`/`exec`, the kubectl and Helm shells (pipes, `\` commands, scope), plugin commands and their questions, `-o json|yaml` output to copy, the shell's history, the prompt's environment and protection cues, `exit`
+
+## A1. The layer between commands and front-ends (D61)
+
+- [ ] Typed results, messages with actions, and questions (`ConfirmProtected`, `Choose`, `Value`, `Lines`), with a text front-end that keeps the CLI's output byte for byte (the existing tests guard it)
+- [ ] Built-ins moved to it: no hint that names syntax, no prompt sentences, no banners; `help` as data the menu draws
+- [ ] `ctx` on the same layer; `ui=` still accepted
+
+## A2. The app as `bcome` (D61)
+
+- [ ] `bcome` with no command opens the app; `bcome PATH` opens it there; Textual in the core install; any terminal (light/dark without `COLORFGBG`, 256 colours, narrow widths), checked in Terminal.app and a Linux terminal as well as iTerm2
+- [ ] The grouped menu modal: groups as `help`, only what works here, filter, help beside it, single keys, `:` kept
+- [ ] Forms from `Param`s for commands that need input (choices, flags, completion, the protected band)
+- [ ] Go to: type a path with completion and history; `-`; `ls`/`tree` as views of the place
+- [ ] The selection (`workon`) shown while set, changed from the menu
+- [ ] Questions as native dialogs; messages with their actions as buttons
+
+## A3. One work area (D61)
+
+- [ ] Tabs beside the place: Output (a block per command, any author), Logs, consoles, terminals; the place takes the width when none is open
+- [ ] What runs (tunnels, followed logs, consoles, plugin processes) listed with stop and restart, and a count in the header
+
+## A4. Consoles and terminal programs (D61)
+
+- [ ] A console: a tab with a prompt, scoped to where you are and following you, history and completion; kubectl and Helm as built-in consoles (pipes, scope shown, changes confirmed)
+- [ ] Plugin consoles (`ctx.lines` today; a way for a plugin to expose a CLI as a console) and custom consoles from `bcome-eks.yml`
+- [ ] A terminal tab: an embedded terminal for `exec -it`, `psql`, `kubectl edit` and plugin `ui="terminal"`; an iTerm2 split as an option; stepping aside only as a last resort
+
+## A5. Retire the shell (D61)
+
+- [ ] Every item of the parity checklist done and tried by the user on dev
+- [ ] The prompt_toolkit shell and tool shells removed; the CLI one-offs kept
+- [ ] The guide rewritten around the app (navigation, commands, plugins, troubleshooting)
+
+## M9. The AI chat (D42), as a tab in the work area (D61)
 
 - [ ] Agent profiles (name, argv, environment) in `bcome-eks.yml`, with prerequisite checks
 - [ ] An ACP client on `agent-client-protocol` (asyncio), launched per chat; `bcome mcp` passed as a stdio MCP server in `session/new`; file and terminal methods declined; the agent's own tools restricted in a dedicated workspace
