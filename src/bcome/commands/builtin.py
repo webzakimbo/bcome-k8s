@@ -37,6 +37,7 @@ from bcome.tree import (
     resolve,
 )
 from bcome.ui import render
+from bcome.tunnels import Tunnel
 
 GROUPS = ("Navigate", "Inspect", "Interact", "Change", "Session")
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")
@@ -930,6 +931,7 @@ def _tunnel_prepare(args: dict[str, Any]) -> dict[str, Any]:
 
 
 MAX_TUNNELS = 20  # opened by one `tunnel` command
+_TUNNEL_HEALTH = {"up": Health.OK, "reconnecting": Health.WARN, "down": Health.BAD}
 
 
 def _tunnel_targets(node: Node) -> list[tuple[str, Resource]]:
@@ -992,8 +994,10 @@ def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
         remote = int(given_remote or _default_port(r))
         local = int(given_local or remote) if last_local is None else session.tunnels.next_free(last_local + 1)
         last_local = local
+        owner = _tunnel_owner(target, r)
         try:
-            opened.append(session.tunnels.open(_backend(target), _namespace(target), _target(r), path, remote, local))
+            opened.append(session.tunnels.open(_backend(target), _namespace(target), _target(r), path, remote, local,
+                                               owner=owner))
         except BcomeError as exc:
             if len(found) == 1:
                 raise
@@ -1010,6 +1014,40 @@ def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
     down = session.tunnels.hold(opened)
     if down:
         raise KubectlError(down, hint=next((t.detail for t in opened if t.detail), "kubectl port-forward exited"))
+
+
+def _tunnel_owner(target: Node, r: Resource) -> str:
+    """Where a pod tunnel finds a sibling when its pod goes: the workload or app it was opened at, else the
+    workload whose pods include it. Empty for a service, or a pod nothing owns."""
+    if r.kind.name != "Pod":
+        return ""
+    if isinstance(target, AppNode) or (isinstance(target, ResourceNode) and target.resource.kind.name != "Pod"):
+        return target.path
+    namespace = target.namespace_node
+    for short in ("deploy", "sts", "ds"):
+        kind = namespace.child(short) if namespace else None
+        for workload in kind.children() if kind else []:
+            if any(isinstance(c, ResourceNode) and c.resource.name == r.name for c in workload.children()):
+                return workload.path
+    return ""
+
+
+def _restart_tunnel(session: Session, tunnel: Tunnel) -> None:
+    """Start a tunnel again. A pod tunnel whose pod has gone moves to a pod of the same workload first."""
+    pod = tunnel.target.split("/", 1)[1]
+    if tunnel.target.startswith("pod/") and tunnel.owner:
+        session.changed(session.resolve(tunnel.owner))
+        servable = {r.name: (path, r) for path, r in _tunnel_targets(session.resolve(tunnel.owner))
+                    if not _cannot_serve(r)}
+        if pod not in servable:
+            taken = {t.target for t in session.tunnels.all() if t is not tunnel}
+            sibling = next((servable[n] for n in sorted(servable) if f"pod/{n}" not in taken), None)
+            if sibling is None:
+                raise NotFoundError(f"{pod} is gone, and {tunnel.owner} has no other pod for tunnel {tunnel.id}",
+                                    hint=f"tunnels stop {tunnel.id}, or wait for a pod to be ready and restart it.")
+            tunnel.target, tunnel.path = _target(sibling[1]), sibling[0]
+            session.out(render.info(f"{pod} is gone: tunnel {tunnel.id} now reaches {sibling[1].name}"))
+    session.tunnels.restart(tunnel)
 
 
 def cmd_tunnels(session: Session, node: Node, args: dict[str, Any]) -> None:
@@ -1030,7 +1068,7 @@ def cmd_tunnels(session: Session, node: Node, args: dict[str, Any]) -> None:
             tunnels.stop(tunnel)
             session.out(render.success(f"Stopped tunnel {tunnel.id}: {tunnel.address}."))
         else:
-            tunnels.restart(tunnel)
+            _restart_tunnel(session, tunnel)
             session.out(render.success(f"Restarted tunnel {tunnel.id}: {tunnel.address} → {tunnel.target}"))
         return
     held = tunnels.all()
@@ -1042,7 +1080,7 @@ def cmd_tunnels(session: Session, node: Node, args: dict[str, Any]) -> None:
         return
     now = session.now()
     rows = [[str(t.id), Text(t.address, "bc.key"), Text(t.path, "bc.value"), f"{t.target}:{t.remote}",
-             render.status_text(Status(t.status, Health.OK if t.status == "up" else Health.BAD)),
+             render.status_text(Status(t.status, _TUNNEL_HEALTH.get(t.status, Health.NEUTRAL))),
              Resource({"metadata": {"creationTimestamp": t.started.isoformat()}}).age(now),
              Text(t.detail or t.held_by, "bc.muted")] for t in held]
     session.out(render.title("tunnels", "held by bcome"),

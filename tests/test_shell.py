@@ -54,10 +54,11 @@ class TestToolbar:
         h.session.holds_tunnels = True
         assert "tunnel" not in "".join(t for _, t in toolbar_fragments(h.session))
         h.run("tunnel prod/shop/svc/checkout 9000:8080")
-        h.run("tunnel prod/shop/svc/checkout 9001:8080")
+        h.run("tunnel prod/shop/po/checkout-abc 9001:8080")
         assert "⇄ 2 tunnels" in "".join(t for _, t in toolbar_fragments(h.session))
         h.procs[0].exit_code = 1
-        assert "1 down" in "".join(t for _, t in toolbar_fragments(h.session))
+        h.procs[1].exit_code = 1
+        assert "1 down, 1 reconnecting" in "".join(t for _, t in toolbar_fragments(h.session))
 
 
 class TestCompleter:

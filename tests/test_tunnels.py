@@ -32,6 +32,10 @@ def open_one(tunnels: Tunnels, backend: Backend, local: int = 9000) -> object:
     return tunnels.open(backend, "shop", "service/checkout", "/prod/shop/svc/checkout", remote=8080, local=local)
 
 
+def open_pod(tunnels: Tunnels, backend: Backend, local: int = 9000) -> object:
+    return tunnels.open(backend, "shop", "pod/checkout-abc", "/prod/shop/po/checkout-abc", remote=8080, local=local)
+
+
 class TestOpening:
     def test_opens_a_tunnel_in_the_background(self) -> None:
         tunnels, backend = registry(), Backend()
@@ -91,10 +95,10 @@ class TestHolding:
         with pytest.raises(NotFoundError, match="No tunnel 7"):
             registry().get("7")
 
-    def test_a_tunnel_whose_kubectl_exited_is_down_with_kubectls_reason(self) -> None:
+    def test_a_pod_tunnel_whose_kubectl_exited_is_down_with_kubectls_reason(self) -> None:
         proc = FakeProc()
         tunnels = registry()
-        t = open_one(tunnels, Backend(proc))
+        t = open_pod(tunnels, Backend(proc))
         proc.exit_code, proc.stderr = 1, io.StringIO("E1204 lost connection to pod\n")
         tunnels.check()
         assert (t.status, t.detail) == ("down", "E1204 lost connection to pod")  # type: ignore[attr-defined]
@@ -113,7 +117,8 @@ class TestHolding:
         t = open_one(registry(), Backend())
         assert t.to_dict() == {  # type: ignore[attr-defined]
             "id": 1, "address": "localhost:9000", "path": "/prod/shop/svc/checkout", "target": "service/checkout",
-            "remote": 8080, "status": "up", "detail": "", "held_by": "you", "started": "2026-12-04T12:00:00+00:00"}
+            "remote": 8080, "status": "up", "detail": "", "held_by": "you", "started": "2026-12-04T12:00:00+00:00",
+            "reconnects": 0}
 
 
 class TestForeground:
@@ -125,11 +130,11 @@ class TestForeground:
         assert tunnels.hold([t]) is None  # type: ignore[list-item]
         assert tunnels.all() == []
 
-    def test_hold_returns_the_reason_when_a_tunnel_goes_down(self) -> None:
+    def test_hold_returns_the_reason_when_a_pod_tunnel_goes_down(self) -> None:
         proc = FakeProc()
         tunnels = registry(sleep=lambda seconds: setattr(proc, "exit_code", 1))
-        t = open_one(tunnels, Backend(proc))
-        assert tunnels.hold([t]) == "Tunnel 1 to service/checkout went down"  # type: ignore[list-item]
+        t = open_pod(tunnels, Backend(proc))
+        assert tunnels.hold([t]) == "Tunnel 1 to pod/checkout-abc went down"  # type: ignore[list-item]
         assert tunnels.all() == []
 
 
@@ -148,3 +153,75 @@ class TestPortIsFree:
         for s in (client, conn, server):  # leaves the port in TIME_WAIT, which doesn't count as in use
             s.close()
         assert port_is_free(port)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class TestKeepingAlive:
+    """A tunnel to a service reconnects by itself: kubectl's port-forward ends when its pod goes, the service doesn't."""
+
+    def test_a_service_tunnel_reconnects(self) -> None:
+        old, new = FakeProc(), FakeProc()
+        tunnels, backend = registry(), Backend(old, new)
+        t = open_one(tunnels, backend)
+        old.exit_code, old.stderr = 1, io.StringIO("lost connection to pod\n")
+        assert tunnels.check() == [] and t.status == "reconnecting"  # type: ignore[attr-defined]
+        tunnels.keep_alive()
+        assert (t.status, t.proc, t.reconnects) == ("up", new, 1)  # type: ignore[attr-defined]
+        assert backend.spawned[1] == (["port-forward", "service/checkout", "9000:8080"], "shop")
+
+    def test_a_pod_tunnel_does_not_reconnect_by_itself(self) -> None:
+        proc = FakeProc()
+        tunnels, backend = registry(), Backend(proc)
+        t = open_pod(tunnels, backend)
+        proc.exit_code = 1
+        tunnels.keep_alive()
+        assert t.status == "down" and len(backend.spawned) == 1  # type: ignore[attr-defined]
+
+    def test_reconnecting_backs_off(self) -> None:
+        clock = Clock()
+        failing = [FakeProc(exit_code=1, stderr="no endpoints\n") for _ in range(3)]
+        tunnels = Tunnels(connect=lambda port: False, is_free=lambda port: True, now=lambda: NOW, clock=clock, wait=0.05)
+        first = FakeProc()
+        backend = Backend(first, *failing)
+        tunnels._connect = lambda port: True  # type: ignore[method-assign]
+        t = open_one(tunnels, backend)
+        tunnels._connect = lambda port: False  # type: ignore[method-assign]
+        first.exit_code = 1
+        tunnels.keep_alive()
+        assert (t.status, t.detail, len(backend.spawned)) == ("reconnecting", "no endpoints", 2)  # type: ignore[attr-defined]
+        tunnels.keep_alive()
+        assert len(backend.spawned) == 2  # not yet: the next try waits
+        clock.now += 1.5
+        tunnels.keep_alive()
+        assert len(backend.spawned) == 3
+
+    def test_hold_keeps_a_service_tunnel_alive(self) -> None:
+        procs = [FakeProc(), FakeProc()]
+        calls = {"n": 0}
+
+        def sleep(seconds: float) -> None:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                procs[0].exit_code = 1
+            else:
+                raise KeyboardInterrupt
+        tunnels = registry(sleep=sleep)
+        backend = Backend(*procs)
+        t = open_one(tunnels, backend)
+        assert tunnels.hold([t]) is None  # type: ignore[list-item]
+        assert len(backend.spawned) == 2
+
+    def test_watching_runs_in_the_background_until_stopped(self) -> None:
+        tunnels = registry()
+        tunnels.watch(interval=0.01)
+        assert tunnels.watching
+        tunnels.stop_watching()
+        assert not tunnels.watching
+

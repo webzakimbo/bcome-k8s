@@ -58,9 +58,10 @@ def toolbar_fragments(session: Session) -> Fragments:
     if len(session.tunnels):
         session.tunnels.check()
         held = session.tunnels.all()
-        down = sum(1 for t in held if t.status != "up")
+        trouble = ", ".join(f"{n} {state}" for state in ("down", "reconnecting")
+                            if (n := sum(1 for t in held if t.status == state)))
         tunnels = [("class:toolbar-key", f"⇄ {len(held)} tunnel{'s' if len(held) != 1 else ''}"),
-                   ("class:toolbar", f"{f' ({down} down)' if down else ''}   ")]
+                   ("class:toolbar", f"{f' ({trouble})' if trouble else ''}   ")]
     return [
         ("class:toolbar", f" {session.cwd.type_label}   "),
         *selection,
@@ -299,6 +300,7 @@ def run_shell(
 ) -> None:
     reader = read_line or _prompt_reader(session, history_path)
     session.holds_tunnels = True  # here `tunnel` runs in the background; leaving the shell closes them (D40)
+    session.tunnels.watch()  # service tunnels reconnect while the prompt waits
     try:
         _loop(session, reader, banner)
     finally:

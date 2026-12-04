@@ -63,6 +63,7 @@ class Session:
 
     def close(self) -> None:
         """Stop what this session holds, saying so. Called when the shell or the CLI ends."""
+        self.tunnels.stop_watching()
         closed = self.tunnels.stop_all()
         if closed:
             self.report(render.info(f"Closed {closed} tunnel{'s' if closed != 1 else ''}."))

@@ -417,7 +417,7 @@ class TestTunnels:
         assert "Which tunnel" in held.run("tunnels stop")
 
     def test_restart(self, held: Harness) -> None:
-        held.run("tunnel prod/shop/svc/checkout 9000:8080")
+        held.run("tunnel prod/shop/po/checkout-abc 9000:8080")
         held.procs[0].exit_code = 1
         assert "down" in held.run("tunnels")
         assert "Restarted tunnel 1" in held.run("tunnels restart 1")
@@ -501,6 +501,35 @@ class TestTunnels:
         assert "Forwarding localhost:9001 → pod/checkout-ghi:8080" in out and "Ctrl-C to stop" in out
         assert len(h.session.tunnels) == 0 and all(p.terminated for p in h.procs)
 
+    def test_restarting_a_tunnel_whose_pod_is_gone_moves_it_to_a_sibling(self, held: Harness) -> None:
+        held.backend.namespaces["shop"].append(f.pod("checkout-ghi", labels={"app": "checkout"}))
+        held.run("tunnel prod/shop/deploy/checkout 9000:8080")
+        shop = held.backend.namespaces["shop"]
+        held.backend.namespaces["shop"] = [p for p in shop if p["metadata"]["name"] != "checkout-abc"]
+        held.backend.namespaces["shop"].append(f.pod("checkout-jkl", labels={"app": "checkout"}))
+        held.procs[0].exit_code = 1
+        out = held.run("tunnels restart 1")
+        assert "checkout-abc is gone: tunnel 1 now reaches checkout-jkl" in out
+        assert held.spawned[-1] == (["port-forward", "pod/checkout-jkl", "9000:8080"], "shop")
+        t = held.session.tunnels.get("1")
+        assert (t.target, t.path, t.status) == ("pod/checkout-jkl", "/prod/shop/deploy/checkout/checkout-jkl", "up")
+
+    def test_a_pod_opened_on_its_own_finds_its_workload(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/po/checkout-abc 9000:8080")
+        shop = held.backend.namespaces["shop"]
+        held.backend.namespaces["shop"] = [p for p in shop if p["metadata"]["name"] != "checkout-abc"]
+        held.backend.namespaces["shop"].append(f.pod("checkout-jkl", labels={"app": "checkout"}))
+        held.procs[0].exit_code = 1
+        assert "now reaches checkout-jkl" in held.run("tunnels restart 1")
+
+    def test_no_sibling_to_move_to(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/po/checkout-abc 9000:8080")
+        held.backend.namespaces["shop"] = [p for p in held.backend.namespaces["shop"]
+                                           if p["metadata"]["name"] != "checkout-abc"]
+        held.procs[0].exit_code = 1
+        out = held.run("tunnels restart 1")
+        assert "checkout-abc is gone" in out and "no other pod" in out
+
     def test_one_shot_stays_in_the_foreground_until_ctrl_c(self, h: Harness) -> None:
         out = h.run("tunnel prod/shop/svc/checkout 9000:8080")
         assert "Forwarding localhost:9000 → service/checkout:8080" in out and "Ctrl-C to stop" in out
@@ -509,7 +538,7 @@ class TestTunnels:
     def test_one_shot_reports_a_tunnel_that_goes_down(self, h: Harness) -> None:
         h.session.tunnels = Tunnels(connect=lambda port: True, is_free=lambda port: True, now=lambda: NOW,
                                     sleep=lambda seconds: setattr(h.procs[-1], "exit_code", 1))
-        out = h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        out = h.run("tunnel prod/shop/po/checkout-abc 9000:8080")
         assert "went down" in out and h.session.last_exit == 1
 
 
