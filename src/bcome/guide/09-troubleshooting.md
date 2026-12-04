@@ -22,7 +22,7 @@ Run any command with `bcome --debug` to see each kubectl and aws call, its exit 
 | `'logs' doesn't apply to …` | the command is for another kind of thing | `help` lists what works where you are |
 | `Not confirmed; nothing was changed.` | a protected-environment prompt got a different answer, or none (a script with nothing on standard input) | type the environment name exactly; a script confirms by sending it on standard input |
 | `! bcome/plugins/x.py: plugin failed to load: …` | the plugin raised an exception on import | fix the error shown; other plugins still load ([Plugins](08-plugins.md)) |
-| `Command name 'ls' is already registered` | a plugin used a built-in name. Built-ins added in 0.4: `status`, `explain`, `find`, `get`, `query`, `tunnels` | rename the plugin command |
+| `Command name 'ls' is already registered` | a plugin used the name of a built-in command (`help` lists them all) | rename the plugin command |
 | `Couldn't read /prod: prod didn't answer within 10s, so it was skipped` | a command reading several environments gave up on one: off the VPN, logged out, or the cluster is down. The others are still shown | connect, or `bcome prod login`; `environment_timeout` in [settings](04-settings.md) sets the wait |
 | `Tunnel to service/x failed` → kubectl's message | the service or port doesn't exist, or no pod is running | check with `ls`, or pass `PORTS` explicitly |
 

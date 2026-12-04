@@ -12,6 +12,7 @@ Dev tags carry everything below, for testing (this line of work is not released,
 
 **Added**
 
+- Guide: setup lists the optional extras and what to do after upgrading; the plugin guide says how plugin commands run in the full-screen view and to talk to the user only through `ctx`.
 - Plugins: `@command(..., ui="panel")` and `ctx.lines(prompt)` for console-style commands (a SQL client): the shell reads their lines from the prompt, `ui` gives them a full-height panel with its own prompt while the rest of the page stays usable.
 - `ui`: kubectl and Helm in a pane beside the page (`k`, `:k`, `:helm`): the `k` shell's rules (pipes, `\` for bcome, confirmations), completion, history, its namespace following the page and `\cd` moving it; lines that need a TTY step aside.
 - `ui`: `logs` follows in a pane of its own that keeps going while you move and run other commands; `p` pauses and counts new lines, `x` stops and closes. `ctrl+c` stops a command streaming into the output pane.

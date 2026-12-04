@@ -8,7 +8,8 @@
 | [pipx](https://pipx.pypa.io) | installs bcome in its own environment | `pipx --version` |
 | `kubectl` | every cluster call goes through it | `kubectl version --client` |
 | AWS CLI v2 | EKS authentication and SSO login | `aws --version` |
-| Helm 3 (optional) | only for the `helm` command and its shell | `helm version` |
+| Helm 3 (optional) | only for the `helm` command, its shell and its pane in `ui` | `helm version` |
+| iTerm2 (optional) | `ui`, the [full-screen view](11-full-screen.md), is made for it, on a Mac | — |
 | AWS SSO profiles | one profile per account you want to reach | `aws configure list-profiles` |
 | Network access | the cluster API endpoints are usually private: connect to the VPN | — |
 
@@ -16,10 +17,10 @@ bcome checks for `kubectl` and `aws` when it first needs them and tells you if e
 
 ## Install bcome
 
-From a release (recommended: pins the version, so every machine gets the same bcome):
+From a release (recommended: pins the version, so every machine gets the same bcome), with its tag in place of `vX.Y.Z`:
 
 ```sh
-pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.3.1"
+pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 ```
 
 Releases are tagged `vMAJOR.MINOR.PATCH`; the list, and what changed in each, is on the repository's [Releases page](https://github.com/webzakimbo/bcome-k8s/releases) and in its `CHANGELOG.md`. `bcome --version` shows which one you have. Projects whose plugins need a particular release can say so in their README and install with that tag.
@@ -37,7 +38,22 @@ git clone git@github.com:webzakimbo/bcome-k8s.git
 pipx install --force ./bcome-k8s
 ```
 
-Upgrade by running the same install command with `--force`, with the new tag if you pin one.
+Upgrade by running the same install command with `--force`, with the new tag if you pin one. Then:
+
+- add the [optional extras](#optional-extras) you use again, if `ui` or `bcome mcp` asks for its extra;
+- refresh this guide with `bcome guide --force`;
+- check your project's plugins load: start bcome in the project, and any plugin that doesn't load is named in a warning. The [plugin guide](08-plugins.md) describes what plugins can use, including how they [run in the full-screen view](08-plugins.md#in-the-full-screen-view).
+
+### Optional extras
+
+Two commands need packages the ordinary install leaves out. Add them to bcome's environment with `pipx inject`:
+
+```sh
+pipx inject bcome-eks "textual==8.2.8"   # ui: the full-screen view
+pipx inject bcome-eks "mcp==2.3.0"       # bcome mcp: serving AI agents
+```
+
+Without its extra, each command says what to install.
 
 The command is called `bcome`. If another command of that name is installed through pipx, installing this one with `--force` replaces it. To share a project directory with other tools that read it, see [Project layout](02-project-layout.md#sharing-a-project-with-other-tools).
 

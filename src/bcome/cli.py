@@ -39,6 +39,7 @@ usage: {USAGE}
   bcome prod/shop/deploy ls        run one command and exit
   bcome ls prod/shop/po -o json    commands take paths too
   bcome prod/shop k                kubectl shell in a namespace (helm: a Helm shell)
+  bcome prod/shop ui               the full-screen view of a place, for iTerm2 (needs the ui extra)
   bcome help                     list the commands; COMMAND --help explains one
   bcome guide                    install the developer guide into ./docs/bcome
   bcome mcp                      serve AI agents over MCP (read-only; see the guide's Agents page)

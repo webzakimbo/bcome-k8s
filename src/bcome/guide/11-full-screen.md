@@ -38,7 +38,7 @@ What is below is loaded in the background, so the screen never waits; a place th
 
 ## Running commands
 
-Click a command in the bar, or type `:` and a command line, as you would in the shell (`→` takes the grey suggestion). It runs at the place the page shows: `:restart` restarts the deployment you are looking at, `:logs` shows the pod's last lines, `:cd ../svc` and `:go checkout` move the page.
+Click a command in the bar, or type `:` and a command line, as you would in the shell (`→` takes the grey suggestion). It runs at the place the page shows: `:restart` restarts the deployment you are looking at, `:describe` describes it, `:cd ../svc` and `:go checkout` move the page. `logs`, `k` and `helm`, and plugin consoles open panes of their own (below).
 
 - **Output** goes to a pane beside what is below, each command headed by `❯` and where it ran. `o` hides or shows the pane. One command runs at a time.
 - **Questions** a command asks, such as typing a protected environment's name before a change, open as a dialog. `esc` answers nothing, and nothing is changed.
@@ -67,11 +67,11 @@ A plugin command made as a console (a SQL client, an admin API) opens a full-hei
 
 - The logs keep following while you move around and run other commands, so you can watch a deployment's pods while you restart it. The pane's title says what it follows.
 - `p` pauses: new lines are held and counted (`↓ 12 new`) so you can read; `p` again shows them and carries on.
-- `x` stops following and closes the pane. `logs` somewhere else replaces what it followed; leaving `ui` stops it.
+- `x` stops following and closes the pane (when no plugin panel is open: `x` closes that first). `logs` somewhere else replaces what it followed; leaving `ui` stops it.
 - `:logs --no-follow` prints the last lines into the output pane instead.
 
 ## Installing and colours
 
-`ui` needs the `ui` extra: `pipx inject bcome-eks "textual==8.2.8"`. Without it, `ui` says so.
+`ui` needs the `ui` extra: `pipx inject bcome-eks "textual==8.2.8"` (see [Setup](01-setup.md#optional-extras)). Without it, `ui` says so.
 
 Colours are bcome's Solarized palette. `ui` starts light or dark from your terminal's background (iTerm2 tells it, through `COLORFGBG`); `t` switches if it guessed wrong.

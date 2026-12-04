@@ -28,6 +28,7 @@ dev store ❯ hello
 - A plugin that fails to import is reported as a warning and skipped; everything else still works.
 - A plugin can't take the name of a built-in command (`ls`, `logs`, …). Two plugin commands can share a name if they apply to different places, which is how one `api` command per service works.
 - Import only from `bcome.plugins` (and `bcome.errors` for errors). Everything else in bcome is internal and may change.
+- Talk to the user only through `ctx`: print with `ctx.out`, `ctx.table`, `ctx.info` and the rest, and ask with `ctx.ask`, `ctx.value`, `ctx.confirm` or `ctx.lines`. They work in the shell, from your own shell, and in the [full-screen view](11-full-screen.md), where `print()` and `input()` would write over the screen.
 
 ## `@command`
 
@@ -180,6 +181,18 @@ def sql(ctx):
 In the shell, `sql` prints its banner and reads queries from the prompt until `\q`. In the full-screen view it opens a full-height panel beside a narrowed list, with its own prompt; everything it prints (`ctx.out`, `ctx.table`, `ctx.info`…) goes there. Between lines the page is yours: move around, run commands, follow logs; the panel stays where it was opened and waits. `x` closes it, which ends the command as `\q` would.
 
 Nothing in the plugin knows about the full-screen view: the same code serves both.
+
+## In the full-screen view
+
+Every plugin command runs in the [full-screen view](11-full-screen.md) too, at the place the page shows. Most need nothing for it; `ui` on `@command` says when one does:
+
+| The command… | Declare | In the full-screen view |
+|---|---|---|
+| prints a result, asks with `ctx.ask`, `ctx.value` or `ctx.confirm` | nothing (`ui="pane"`) | output in the output pane, questions in a dialog |
+| reads line after line with `ctx.lines` (a console) | `ui="panel"` | a full-height panel with its own prompt |
+| uses `ctx.attach`, or starts a program that reads the keyboard itself | `ui="terminal"` | the view steps aside and gives it the terminal; `enter` comes back |
+
+A command that calls `ctx.attach` without `ui="terminal"` stops in the output pane with a message saying so; in the shell it runs on the terminal.
 
 ## Errors
 
@@ -341,7 +354,7 @@ Run it with any Python environment that has bcome and pytest installed, e.g. a c
 
 | Helper | Use |
 |---|---|
-| `PluginSession(project_root, namespaces, answers=(), crd_kinds=())` | a session over your project. `namespaces` is `{namespace: [objects]}`, the same for every cluster in `networks.yml`. `answers` are typed into prompts in order; when they run out, the prompt is cancelled |
+| `PluginSession(project_root, namespaces, answers=(), crd_kinds=())` | a session over your project. `namespaces` is `{namespace: [objects]}`, the same for every cluster in `networks.yml`. `answers` are typed into prompts in order, `ctx.lines` included; when they run out, the prompt is cancelled (and `ctx.lines` ends) |
 | `s.workon(*patterns)` | set a selection, as `workon` does; lines run afterwards without a path act on it |
 | `s.run(line)`, `s.run_at(path, line)` | run a line as if typed (after `cd path`), returning everything it printed |
 | `s.cwd`, `s.prompts`, `s.load_errors` | where the session is, every prompt shown, and plugin load errors |
