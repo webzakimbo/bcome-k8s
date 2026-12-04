@@ -45,15 +45,9 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: nothing in progress. Next: M1, the data layer shared by `bcome mcp` and `ui`, starting with stalled rollouts reading as unhealthy.
 
-## Not in the repository
+## The `ui` mock-ups
 
-**The `ui` mock-ups** are local to the user's machine, in `experiments/ui_mockup/`, which `.git/info/exclude` keeps out of git. A fresh clone does not have them; the report and D39–D42 describe what they showed.
-
-- `bcome_ui_mockup.py`: one Textual app over an invented estate (`demo-dev`, `demo-staging`, `demo-prod` protected; namespaces `shop`, `search`, `ops`). It never runs kubectl or aws, and takes colours from bcome's `PALETTE`. It shows the node page, live refresh, the kubectl and Helm pane, tunnels and the running list, programs opened in an iTerm2 split (which only print what would run), a mock `rds` plugin, and the chat panel with canned answers.
-- Run: `cd experiments/ui_mockup && .venv/bin/python bcome_ui_mockup.py [PATH]`. `BCOME_UI_TERMINAL=aside` steps aside instead of splitting.
-- Its own virtualenv, not the project's: `python3.12 -m venv experiments/ui_mockup/.venv && experiments/ui_mockup/.venv/bin/pip install textual==8.2.8`. It imports `src/bcome/ui/theme.py` by path.
-- Headless checks: `smoke.py` (node page), `smoke_console.py` (kubectl pane), `smoke_more.py` (tunnels, running list, rds, chat, quitting), each run with the mock-up's `.venv/bin/python`.
-- Screenshots: `app.save_screenshot()` writes SVG; render with `qlmanage -t -s 1400 -o OUT FILE.svg` (Quick Look). `rsvg-convert` drops spaces between styled runs, so its output misleads.
+`experiments/ui_mockup/` holds the third mock-up of `ui`: one Textual app over an invented estate, outside the package and the test suite, never running kubectl or aws. Its README says how to run it (its own virtualenv with Textual 8.2.8, not the project's) and what to try. It shows the node page, live refresh, the kubectl and Helm pane, tunnels and the running list, programs opened in an iTerm2 split, mock `api` and `rds` plugins, and the chat panel with canned answers. `smoke.py`, `smoke_console.py` and `smoke_more.py` drive it headless. The first two mock-ups were not kept; the report and D39 describe why the first was replaced.
 
 ## Next step when resuming
 

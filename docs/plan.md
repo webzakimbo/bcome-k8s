@@ -20,7 +20,7 @@ Order: data layer, then tunnels in the shell (useful on their own), then the MCP
 - [x] MCP server research and decision D36. `reports/bcome MCP server.md`, branch `research/mcp`
 - [x] Solarized base tones in `PALETTE` (D37). Branch `palette-base-tones`
 - [x] Full-screen interface research (iTerm2, Python frameworks, UX principles, mddog, ACP) and decisions D38–D42. `reports/bcome full-screen interface.md`, branch `research/full-screen-interface`
-- [x] Three mock-ups of `ui` in Textual over invented data: list and details (rejected: it blurred "where am I"), the node page, then the kubectl pane, tunnels, splits and chat. Local only: see "Not in the repository" in status.md
+- [x] Three mock-ups of `ui` in Textual over invented data: list and details (rejected: it blurred "where am I"), the node page, then the kubectl pane, tunnels, splits and chat. The last is in `experiments/ui_mockup/` (see its README)
 - [ ] Merge the three stacked branches into `main` (needs the user's go-ahead; nothing is pushed)
 
 ## M1. The data layer (next)
