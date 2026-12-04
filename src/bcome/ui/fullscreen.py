@@ -20,6 +20,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.suggester import SuggestFromList, Suggester
 from textual.theme import Theme
@@ -369,7 +370,10 @@ class NodePage(App[Node]):
 
     def _draw_title(self) -> None:
         """Above the list: how many, how many are broken or degraded, and how old the reading is."""
-        title = self.query_one("#below-title", Static)
+        try:
+            title = self.query_one("#below-title", Static)
+        except NoMatches:
+            return  # the page is closing; the age timer fired once more
         error = getattr(self, "_error", None)
         if error is not None:
             title.update(Text(f"✗ {error.message}" + (f" → {error.hint}" if error.hint else ""), style=PALETTE["red"]))

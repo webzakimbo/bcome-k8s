@@ -882,3 +882,8 @@ class TestPanel:
             await pilot.pause(0.2)
         _, _, app = drive(hp, "/prod/shop", steps)
         assert not app.is_running
+
+
+def test_the_age_timer_after_the_page_has_closed(h: Harness) -> None:
+    _, _, app = drive(h, "/prod", nothing)
+    app._draw_title()  # its widgets are gone: nothing to draw, and no error
