@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bcome-eks"
-version = "0.4.0.dev5"
+version = "0.4.0.dev6"
 description = "Navigable console and CLI for AWS EKS clusters"
 requires-python = ">=3.12"
 license = "MIT"
