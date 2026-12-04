@@ -310,6 +310,25 @@ class TestClusterAwsAttach:
         assert ctx.attach(["get", "pods"], namespace="kong") == 2
         assert h.backend.interactive_calls[-1] == (["get", "pods"], "kong")
 
+    def test_attach_inside_a_ui_pane_says_how_to_fix_it(self, h: Harness) -> None:
+        h.session.captured = True  # `ui` is running the command into its output pane (D54)
+        with pytest.raises(UsageError, match="needs the terminal") as caught:
+            Ctx(h.session, h.session.resolve("/prod/shop"), {}).attach(["exec", "-it", "p", "--", "sh"])
+        assert 'ui="terminal"' in (caught.value.hint or "") and not h.backend.interactive_calls
+
+    def test_ui_terminal_declares_a_command_that_needs_the_terminal(self) -> None:
+        from bcome import plugins
+        before = len(plugins._PENDING)
+        try:
+            command("psql", ui="terminal")(lambda ctx: None)
+            command("rows")(lambda ctx: None)
+            psql, rows = plugins._PENDING[before:]
+            assert psql.needs_terminal({}) and not rows.needs_terminal({})
+            with pytest.raises(ValueError, match="ui must be one of"):
+                command("odd", ui="window")
+        finally:
+            del plugins._PENDING[before:]
+
     def test_kubectl_input_goes_to_stdin(self, h: Harness) -> None:
         ctx = Ctx(h.session, h.session.resolve("/prod/shop"), {})
         ctx.kubectl(["exec", "-i", "p", "--", "cat"], input="s3cr3t")

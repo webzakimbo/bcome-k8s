@@ -78,23 +78,25 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [x] `bcome mcp tools|instructions|call`: the tools without an MCP client, built in (D52); the user's script, `bcome-agent`, did this from outside
 - [x] Install troubleshooting: `PIPX_DEFAULT_PYTHON` for machines whose default Python uv refuses
 
-## M6. A spike of `ui` in a real iTerm2 (D38) (built, branch `m6-ui`; waiting for the user's try in iTerm2)
+## M6. A spike of `ui` in a real iTerm2 (D38) (done, branch `m6-ui`, `v0.4.0.dev3`)
 
 - [x] The optional extra `bcome-eks[ui]` with Textual pinned exactly; `ui` without it stops with an install hint
 - [x] `ui` takes turns with the prompt_toolkit shell in one process and returns to the place reached; checked in a real pseudo-terminal (D53)
-- [ ] Checked by the user in iTerm2
+- [x] Checked by the user in iTerm2 (4 December 2026: all good; asked for the bar's commands to run, M7)
 - [x] A Textual theme built in `ui/theme.py` from `PALETTE` (D37), Textual's derived shades overridden, and a test that every colour the interface resolves is in the palette
 - [x] Light and dark: from `COLORFGBG` at start, `t` to switch (D53). Following iTerm2's theme changes live (DSR 996, DECSET 2031) later
 - [x] One node page over the real tree; the outcome so far recorded as D53
 
-## M7. `ui`: the node page and panes (D39)
+## M7. `ui`: the node page and panes (D39) (in progress, branch `m7-ui`)
+
+- [x] Run commands from the page: the bar's commands clickable, `:` to type one, output in a pane beside BELOW, a prompt as a dialog, commands that need the terminal stepping aside (`Command.terminal`) (D54)
 
 - [ ] The node page: header (status, facts, problems below, sparkline), BELOW, the commands-here bar from each `Command`'s `applies`, the key bar; `enter`, `esc`, `-`, the breadcrumb; live refresh with age and staleness
 - [ ] The behaviour contract: one table of keys and mouse actions that drives `?`, the key bars and a Pilot test per row
 - [ ] Panes beside a narrowed BELOW; the kubectl and Helm pane reusing `toolshell.py` (completion, pipes, `\`, changes confirmed), blocks, linked output, scope following both ways, one session per cluster
 - [ ] The `:` command line through `Session.run_line`, the command log, `Ctrl-P` "go to"
 - [ ] Logs in a pane (multi-pod streams, pause and "↓ N new")
-- [ ] Plugin surfaces: `@command(..., ui=)` with the default, `"panel"` and `"terminal"`
+- [~] Plugin surfaces: `@command(..., ui=)` with the default, `"panel"` and `"terminal"` (`"pane"` and `"terminal"` done, D54; `"panel"` to come)
 - [ ] `bcome.testing` opens `ui` over a project with `FakeBackend`; guide page; `help ui`
 
 ## M8. `ui`: the running list and splits (D40, D41)

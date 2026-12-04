@@ -4,11 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from bcome.commands.table import CommandTable
+from bcome.commands.table import Command, CommandTable
 from bcome.k8s.model import Status, short_image
 from bcome.tree import ClusterNode, ContainerNode, Node, ResourceNode
 
-NOT_IN_THE_BAR = {"ui"}  # you are in it
+NOT_IN_THE_BAR = {"ui", "ls", "cd", "exit"}  # you are in it; the page and its keys do the rest
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,11 @@ def facts_of(node: Node, now: datetime | None = None) -> list[tuple[str, str]]:
         c = node.container
         return [("image", c.image), ("status", c.status.text), ("restarts", str(c.restarts))]
     return []
+
+
+def needs_words(command: Command) -> bool:
+    """Whether a command can't run without something typed after it: the bar then opens the command line."""
+    return any(p.positional and not p.optional and p.default is None and not p.flag for p in command.params)
 
 
 def commands_at(table: CommandTable, node: Node) -> list[str]:

@@ -140,3 +140,145 @@ class TestCommand:
         for place in ("/", "/prod", "/prod/shop/deploy/checkout"):
             h.run(f"cd {place}")
             assert "ui" in h.run("help")
+
+
+def output_of(app: NodePage) -> str:
+    from textual.widgets import RichLog
+    return "\n".join(strip.text for strip in app.query_one("#output", RichLog).lines)
+
+
+async def settle(pilot: Any, app: NodePage) -> None:
+    for _ in range(40):
+        await pilot.pause(0.05)
+        if app.running is None and not app.workers._workers:
+            break
+    await pilot.pause(0.2)
+
+
+class TestRunningCommands:
+    """The bar and `:` run commands at the page's place; output goes to a pane beside what is below (D54)."""
+
+    def test_colon_runs_a_command_into_the_output_pane(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await pilot.press("colon")
+            for key in "describe":
+                await pilot.press(key)
+            await pilot.press("enter")
+            await settle(pilot, app)
+            return [app.query_one("#output").has_class("shown"), output_of(app), app.place.path]
+        (shown, text, place), _, _ = drive(h, "/prod/shop/deploy/checkout", steps)
+        assert shown and "❯ describe" in text and "describe" in str(h.backend.text_calls) and \
+            place == "/prod/shop/deploy/checkout"
+
+    def test_typing_q_or_t_in_the_line_types_them(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await pilot.press("colon", "q", "t", "minus")
+            return [app.query_one("#line").value, app.is_running, app.theme]
+        (value, running, theme), _, _ = drive(h, "/prod", steps)
+        assert value == "qt-" and running and theme == "bcome-dark"
+
+    def test_esc_closes_the_line_and_stays(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await pilot.press("colon", "s", "escape")
+            return [app.query_one("#line").has_class("shown"), app.place.path]
+        (shown, place), _, _ = drive(h, "/prod/shop", steps)
+        assert not shown and place == "/prod/shop"
+
+    def test_cd_moves_the_page(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("cd deploy")
+            await settle(pilot, app)
+            return app.place.path
+        place, _, _ = drive(h, "/prod/shop", steps)
+        assert place == "/prod/shop/deploy" and h.cwd == "/"  # the shell moves only when the page closes
+
+    def test_clicking_the_bar_runs_a_command(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            bar = str(app.query_one("#commands").render())
+            await pilot.click("#commands", offset=(2 + bar.index("describe") + 1, 0))
+            await settle(pilot, app)
+            return output_of(app)
+        text, _, _ = drive(h, "/prod/shop/deploy/checkout", steps)
+        assert "❯ describe" in text
+
+    def test_a_command_that_needs_words_opens_the_line(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.action_bar("scale")
+            await pilot.pause(0.1)
+            line = app.query_one("#line")
+            return [line.has_class("shown"), line.value]
+        (shown, value), _, _ = drive(h, "/prod/shop/deploy/checkout", steps)
+        assert shown and value == "scale "
+
+    def test_a_protected_change_asks_in_a_dialog(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.run_line("restart")
+            for _ in range(40):
+                await pilot.pause(0.05)
+                if app.screen.__class__.__name__ == "AskScreen":
+                    break
+            asked = str(app.screen.query_one("Static").render())
+            for key in "prod":
+                await pilot.press(key)
+            await pilot.press("enter")
+            await settle(pilot, app)
+            return [asked, output_of(app)]
+        (asked, text), _, _ = drive(h, "/prod/shop/deploy/checkout", steps)
+        assert "PROTECTED" in asked and "exit status" not in text
+        assert h.backend.stream_calls[-1][0] == [["rollout", "restart", "deployment/checkout"]]
+
+    def test_esc_in_the_dialog_changes_nothing(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("restart")
+            for _ in range(40):
+                await pilot.pause(0.05)
+                if app.screen.__class__.__name__ == "AskScreen":
+                    break
+            await pilot.press("escape")
+            await settle(pilot, app)
+            return output_of(app)
+        text, _, _ = drive(h, "/prod/shop/deploy/checkout", steps)
+        assert "Not confirmed" in text and not h.backend.stream_calls
+
+    def test_a_command_that_needs_the_terminal_steps_aside(self, h: Harness,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+        import contextlib
+        from bcome.ui import fullscreen
+        ran: list[str] = []
+        monkeypatch.setattr(fullscreen, "run_in_terminal",
+                            lambda session, place, line: ran.append(line) or fullscreen.Outcome(place, 0))
+        monkeypatch.setattr("builtins.input", lambda prompt="": "")
+
+        async def steps(app: NodePage, pilot: Any) -> str:
+            monkeypatch.setattr(app, "suspend", contextlib.nullcontext)
+            app.run_line("k get pods")
+            await settle(pilot, app)
+            return output_of(app)
+        text, _, _ = drive(h, "/prod/shop", steps)
+        assert ran == ["k get pods"] and "ran in the terminal" in text
+
+    def test_exit_leaves(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> bool:
+            app.run_line("exit")
+            await settle(pilot, app)
+            return app.is_running
+        running, _, app = drive(h, "/prod", steps)
+        assert not running and app.return_value.path == "/prod"
+
+    def test_one_at_a_time(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[str]:
+            app.running = "logs"
+            app.run_line("status")
+            await pilot.pause(0.2)
+            return [n.message for n in app._notifications]
+        notes, _, _ = drive(h, "/prod", steps)
+        assert any("Wait for 'logs'" in str(n) for n in notes)
+
+    def test_o_shows_and_hides_the_output(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[bool]:
+            await pilot.press("o")
+            shown = app.query_one("#output").has_class("shown")
+            await pilot.press("o")
+            return [shown, app.query_one("#output").has_class("shown")]
+        (first, then), _, _ = drive(h, "/prod", steps)
+        assert first and not then

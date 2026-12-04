@@ -5,10 +5,10 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 1050 pass, coverage 95.6% (gate: 85%).
+- **Tests:** 1085 pass, coverage 95.6% (gate: 85%).
 - **Version:** the last release is `0.3.1` (`v0.3.1`); the first was `v0.2.0`. Releases follow `docs/development.md#releasing`. Dev tag `v0.4.0.dev1` (4 December, on `m5-mcp`, pushed as a tag only) carries M1–M5 for testing on the user's other machine, where the client project is. Testing is under way there: fixes from it are on branch `dev-feedback` (off `m5-mcp`), listed in plan.md, and tagged `v0.4.0.dev2` (pushed as a tag only). `v0.4.0.dev3` (on `m6-ui`) adds `bcome mcp call` and the first `ui`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
-- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on ten local branches, stacked, none pushed or merged:
+- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on eleven local branches, stacked, none pushed or merged:
   1. `research/mcp` (off `main`): the MCP research and D36.
   2. `palette-base-tones` (off 1): Solarized's base tones in `PALETTE` (D37), with its test. The only code change.
   3. `research/full-screen-interface` (off 2): the full-screen interface research, D38–D42, and [plan.md](plan.md).
@@ -19,8 +19,9 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
   8. `m5-mcp` (off 7): M5, `bcome mcp` (D48, D49). Tagged `v0.4.0.dev1`.
   9. `dev-feedback` (off 8): fixes from testing the dev tag, and agent tools from a shell (D50–D52).
   10. `m6-ui` (off 9): M6, the first `bcome ui` (D53).
+  11. `m7-ui` (off 10): M7, the node page and panes (D54 onwards).
 
-  Work from branch 10, which contains the others. This work is not to be merged into `main` or released (D52): it stays on branches, tagged as dev versions for testing, and may be forked.
+  Work from branch 11, which contains the others. This work is not to be merged into `main` or released (D52): it stays on branches, tagged as dev versions for testing, and may be forked.
 
 ### Done
 
@@ -55,7 +56,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M6, the first `bcome ui` (D53), is built on branch `m6-ui` (off `dev-feedback`) and checked in a pseudo-terminal; waiting for the user to try it in iTerm2 (dev tag). Then M7, the node page's panes. M1–M5 are done and verified on dev; this work stays on branches (D52).
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M7, the node page and panes, on branch `m7-ui` (off `m6-ui`). Done: running commands from the page (D54): the bar and `:`, output in a pane, prompts as a dialog, terminal commands stepping aside; checked in a pseudo-terminal. Next in M7: the behaviour contract (keys table, `?`), the header (problems below, live refresh), then the logs and kubectl panes. M6 was tried by the user in iTerm2 (all good). This work stays on branches (D52).
 
 ## The `ui` mock-ups
 

@@ -61,6 +61,7 @@ class Session:
         self.tunnels = Tunnels(now=self._now)  # port-forwards this process holds (D40)
         self.holds_tunnels = False  # True in the shell: `tunnel` runs in the background instead of the foreground
         self.agent = False  # True when an agent drives it through `bcome mcp`: no terminal, no prompts (D48)
+        self.captured = False  # True while `ui` runs a command into a pane: kubectl's output comes back as lines (D54)
 
     def close(self) -> None:
         """Stop what this session holds, saying so. Called when the shell or the CLI ends."""
@@ -418,6 +419,14 @@ class Session:
         assert cluster is not None
         namespace = node.namespace_node
         scope = namespace.segment if namespace else None
+        if self.captured:
+            if tool != "kubectl" or pipeline is not None:
+                raise UsageError("This needs the terminal", hint="Run it in the bcome shell.")
+            code = cluster.backend.stream([argv], lambda i, text: self.out_raw(text), namespace=scope)[0]
+            self.last_exit = code
+            if code != 0:
+                self.report(render.warning(f"{tool} exited with status {code}"))
+            return
         if tool == "helm":
             code, piped = cluster.backend.helm(argv, namespace=scope, pipeline=pipeline)
         elif pipeline is None:

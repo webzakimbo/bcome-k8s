@@ -1823,7 +1823,9 @@ def build_table() -> CommandTable:
         Command("ls", "List what is here, with health", "Navigate", cmd_ls, (PATH, OUTPUT), many="ignore"),
         Command("cd", "Move to a path (.. up, - back, / root)", "Navigate", cmd_cd,
                 (Param("target", "Path to move to", positional=True, optional=True, completes="path"),), many="ignore"),
-        Command("ui", "Open the full-screen view here (for iTerm2)", "Navigate", cmd_ui, (PATH,), many="ignore"),
+        Command("ui", "Open the full-screen view here (for iTerm2)", "Navigate", cmd_ui, (PATH,), many="ignore",
+                note="In it: enter goes in, esc up, - back, : runs a command here (or click one in the bar), "
+                     "o shows the output, t light/dark, q back to the shell."),
         Command("find", "Find things by part of their name, everywhere or below a place", "Navigate", cmd_find, (
             Param("term", "Part of a name, or of a path", positional=True),
             PATH,
@@ -1883,13 +1885,13 @@ def build_table() -> CommandTable:
             Param("previous", "Logs of the previous (crashed) container", flag=True, short="-p"),
             Param("max_pods", "Most pods to show at once on a namespace, an app or a pod list", type=int, default=20),
         ), applies=loggable, where="a pod, container, workload or job; or a namespace, app, pod list or view",
-            many="together"),
+            many="together", terminal=lambda args: bool(args.get("follow"))),
         Command("shell", "Open a shell in a container", "Interact", cmd_shell, (
             PATH, CONTAINER, Param("command", "Shell to run", default="/bin/sh"),
-        ), applies=shellable, where="a pod, container or workload", many="one"),
+        ), applies=shellable, where="a pod, container or workload", many="one", terminal=True),
         Command("exec", "Run a command in a container", "Interact", cmd_exec, (
             PATH, CONTAINER, Param("command", "Command and arguments (after --)", positional=True, rest=True),
-        ), applies=shellable, where="a pod, container or workload"),
+        ), applies=shellable, where="a pod, container or workload", terminal=True),
         Command("tunnel", "Port-forward to localhost", "Interact", cmd_tunnel, (
             PATH, Param("ports", "LOCAL:REMOTE or PORT", positional=True, optional=True),
         ), applies=either(is_container, kinds("Pod", "Service", "Deployment", "StatefulSet", "DaemonSet"),
@@ -1905,7 +1907,7 @@ def build_table() -> CommandTable:
                 "Interact", cmd_k,
                 (Param("args", "A kubectl command, passed on as typed; leave out to open the kubectl shell",
                        positional=True, rest=True, optional=True),),
-                aliases=("kubectl",), applies=in_cluster, verbatim=True, where="inside a cluster",
+                aliases=("kubectl",), applies=in_cluster, verbatim=True, where="inside a cluster", terminal=True,
                 many=_tool_many, per="namespace", changes=lambda args: KUBECTL.changes(args["args"]),
                 selection_note="with a kubectl command, runs it once for each selected namespace; "
                                "the kubectl shell is refused",
@@ -1914,7 +1916,7 @@ def build_table() -> CommandTable:
                 "Interact", cmd_helm,
                 (Param("args", "A helm command, passed on as typed; leave out to open the Helm shell",
                        positional=True, rest=True, optional=True),),
-                applies=in_cluster, verbatim=True, where="inside a cluster",
+                applies=in_cluster, verbatim=True, where="inside a cluster", terminal=True,
                 many=_tool_many, per="namespace", changes=lambda args: HELM.changes(args["args"]),
                 selection_note="with a helm command, runs it once for each selected namespace; "
                                "the Helm shell is refused",
@@ -1928,7 +1930,7 @@ def build_table() -> CommandTable:
                 writes=True, where="a cronjob"),
         Command("reload", "Fetch fresh data from the cluster", "Session", cmd_reload, (PATH,), many="ignore"),
         Command("login", "aws sso login for this environment", "Session", cmd_login, applies=in_cluster,
-                where="inside a cluster", per="cluster",
+                where="inside a cluster", per="cluster", terminal=True,
                 selection_note="logs in once for each selected environment"),
         Command("help", "List commands, or explain one", "Session", cmd_help,
                 (Param("command", "Command name", positional=True, optional=True, completes="command"),), many="ignore"),

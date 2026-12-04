@@ -377,3 +377,14 @@ Decided on 4 December 2026, building M6 (plan.md), the spike D38 called for.
 - **Data stays apart from drawing:** `ui/page.py` has no Textual in it, as D43's data layer has no rendering; the app only draws.
 - **Not yet:** running commands from the bar, the panes (kubectl, logs, the running list), live refresh, the chat. They follow in M7–M9 once the user has tried this.
 
+## D54. `ui` runs commands: in a pane, a dialog, or the terminal
+
+Decided on 4 December 2026, after the user tried `v0.4.0.dev3` in iTerm2 and asked whether the bar's commands could be run: a bar of commands that can't be used breaks the rule that menus show what works where you are.
+
+- **Where a command's output goes:** to a pane beside what is below, not over the page, so the place stays in view. Commands run at the page's place through the shell's own session (`run_line`), so parsing, `applies`, confirmations and errors are the shell's; nothing is re-implemented for the page.
+- **The bar runs, `:` types:** clicking a name runs it, or opens the command line with the name typed when the command needs more words. `ls`, `cd` and `exit` leave the bar, since the page and its keys do them; `:cd` and `:go` still move the page.
+- **Prompts as a dialog:** `Session.ask` is pointed at a modal for the command's length, so typing a protected environment's name works as in the shell.
+- **The terminal is declared, not guessed:** `Command.terminal` (a bool or a function of the arguments, as `logs -f`) marks what needs a keyboard and screen of its own; the page steps aside for it (`App.suspend`) and comes back on `enter`. Guessing from kubectl arguments would be wrong both ways. Plugins declare it with `@command(..., ui="terminal")`; the default, `"pane"`, leaves room for the `"panel"` surface of M7. A plugin that calls `ctx.attach` inside the pane stops with a message naming the fix, rather than fighting the page for the terminal.
+- **kubectl without a terminal:** while captured, `run_interactive` streams kubectl's output back as lines (`restart`, `scale`, `trigger`, one pod's `logs`); helm and pipelines need the terminal and say so.
+- **One at a time:** a second command waits for the first; stopping a running one, and long-running output (`logs -f` in a pane), come with the logs pane.
+

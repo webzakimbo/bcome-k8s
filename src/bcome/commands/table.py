@@ -80,6 +80,7 @@ class Command:
     changes: Callable[[dict[str, Any]], bool] | None = None  # whether these args change the cluster (beyond `writes`)
     mcp: bool = False  # a plugin command served to agents by `bcome mcp` (D49)
     sensitive: bool = False  # served only when the project's `mcp: sensitive` is true
+    terminal: bool | Callable[[dict[str, Any]], bool] = False  # needs the terminal: `ui` steps aside for it (D54)
 
     def __post_init__(self) -> None:
         if isinstance(self.many, str) and self.many not in MANY_MODES:
@@ -89,6 +90,9 @@ class Command:
 
     def many_for(self, args: dict[str, Any]) -> str:
         return self.many(args) if callable(self.many) else self.many
+
+    def needs_terminal(self, args: dict[str, Any]) -> bool:
+        return bool(self.terminal(args) if callable(self.terminal) else self.terminal)
 
     def changes_with(self, args: dict[str, Any]) -> bool:
         return self.writes or (self.changes is not None and self.changes(args))

@@ -34,7 +34,7 @@ dev store ❯ hello
 ```text
 command(name, summary="", group="Plugins", *,
         env=None, namespace=None, kind=None, named=None, labels=None,
-        params=None, writes=False, many="each", per="node", mcp=False, sensitive=False)
+        params=None, writes=False, many="each", per="node", mcp=False, sensitive=False, ui="pane")
 ```
 
 | Argument | Meaning |
@@ -52,6 +52,7 @@ command(name, summary="", group="Plugins", *,
 | `many` | what the command does with a [`workon` selection](06-commands.md#working-on-a-selection) when run with no path: `"each"` (the default: bcome calls you once per selected target, with `ctx.node` set to it), `"together"` (bcome calls you once, and `ctx.targets` holds every target), `"one"` (refused while a selection is set) or `"ignore"` (run where the user is) |
 | `mcp` | `True` serves the command to AI agents through [`bcome mcp`](10-agents.md#your-own-commands), as a tool of the same name. Only for commands that only read: `writes=True` with `mcp=True` doesn't load |
 | `sensitive` | with `mcp=True`: served only when the project's `mcp: sensitive` is true. Set it when the output holds secrets or text from inside the cluster (log lines, messages) |
+| `ui` | how the [full-screen view](11-full-screen.md) runs it: `"pane"` (the default: its output in the output pane, `ctx.ask` and confirmations in a dialog) or `"terminal"` (the view steps aside and gives it the terminal). Set `"terminal"` when the command uses `ctx.attach` or starts a program that reads the keyboard, such as a database client |
 | `per` | the level each selected target is taken at: `"node"` (default), `"namespace"` or `"cluster"`, each once. A command that queries a whole namespace or environment sets this so it isn't run twice for two things in the same place |
 
 `help` lists a plugin command only where these match, under its `group`, and `help NAME` says where that is (for example `where: a svc, in namespace store`).
@@ -140,7 +141,7 @@ def flag(ctx):
 |---|---|
 | `ctx.kubectl(args, namespace=None, input=None)` | run kubectl and return its output; defaults to the current namespace. `input` is sent on kubectl's stdin and never logged: use it for secrets instead of putting them in arguments |
 | `ctx.get_json(args, namespace=None)` | the same with `-o json`, parsed |
-| `ctx.attach(args, namespace=None)` | run kubectl on the terminal until it exits (`exec -it`, `logs -f`, `run -it`) and return its exit code. Ctrl-C goes to kubectl, not to bcome |
+| `ctx.attach(args, namespace=None)` | run kubectl on the terminal until it exits (`exec -it`, `logs -f`, `run -it`) and return its exit code. Ctrl-C goes to kubectl, not to bcome. A command that uses it declares `ui="terminal"`; run in the full-screen view's output pane, it stops with a message saying so |
 | `ctx.aws(args, parse=True)` | run the aws CLI with this environment's `profile` and `region` from `networks.yml`. Returns parsed JSON (adds `--output json`), or the trimmed text with `parse=False`. Expired sessions get the same `login` hint as kubectl |
 | `ctx.service(name=None)` | a Service in this namespace; without a name, the service (or app) you are on |
 | `ctx.finding(text, health="warn", reason="", since=None)` | a problem for `status` to report, from a [`@check`](#check): `text` as shown, `health` `"warn"` or `"bad"`, `reason` a short CamelCase code (default: the check's name), `since` a `datetime` or a Kubernetes timestamp. Its path is where the check ran |

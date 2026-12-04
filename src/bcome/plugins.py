@@ -113,6 +113,9 @@ class Selector:
         return True
 
 
+UI_MODES = ("pane", "terminal")  # how `bcome ui` runs a plugin command (D54)
+
+
 def command(
     name: str,
     summary: str = "",
@@ -129,6 +132,7 @@ def command(
     per: str = "node",
     mcp: bool = False,
     sensitive: bool = False,
+    ui: str = "pane",
 ) -> Callable[[Callable[[Ctx], None]], Callable[[Ctx], None]]:
     """Register a plugin command. By default it takes key=value arguments, available as ctx.values.
 
@@ -137,9 +141,13 @@ def command(
     `per` takes each target at its own level ("node"), or at its namespace or cluster, once each.
     `mcp=True` serves it to agents through `bcome mcp` (read-only commands only); `sensitive=True` only
     when the project's `mcp: sensitive` is true, for output that holds secrets or text from the cluster.
+    `ui` says how `bcome ui` runs it: "pane" (default: its output in the page's output pane, questions in a
+    dialog) or "terminal" (the page steps aside, for commands that use `ctx.attach` or another program's prompt).
     """
     if mcp and writes:
         raise ValueError(f"mcp=True is for commands that only read; '{name}' writes")
+    if ui not in UI_MODES:
+        raise ValueError(f"ui must be one of {', '.join(UI_MODES)}, not {ui!r}")
     if many not in MANY_MODES:
         raise ValueError(f"many must be one of {', '.join(MANY_MODES)}, not {many!r}")
     if per not in PER_LEVELS:
@@ -154,7 +162,7 @@ def command(
             name, summary or (doc[0] if doc else ""), group, handler,
             params=tuple(params) if params is not None else (VALUES,),
             applies=selector.matches, writes=writes, scoped=True, where=selector.describe(), many=many, per=per,
-            mcp=mcp, sensitive=sensitive,
+            mcp=mcp, sensitive=sensitive, terminal=ui == "terminal",
         ))
         return fn
     return decorator
@@ -336,6 +344,9 @@ class Ctx:
         if getattr(self.session, "agent", False):
             raise UsageError("This command needs a terminal, which an agent doesn't have",
                              hint="Serve agents commands that print their answer instead of attaching.")
+        if getattr(self.session, "captured", False):
+            raise UsageError(f"'{self.command}' needs the terminal, and bcome ui ran it in its output pane",
+                             hint='Run it in the bcome shell. Its plugin can say so: @command(..., ui="terminal").')
         return int(self.backend.interactive(args, namespace=namespace or self.namespace))
 
     def aws(self, args: list[str], parse: bool = True) -> Any:
