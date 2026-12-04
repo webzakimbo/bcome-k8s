@@ -212,16 +212,19 @@ class CommandTable:
         required_before_rest = len(before_rest)
         positional_tokens: list[str] = []
         rest_tokens: list[str] = []
+        in_rest = False  # an optional rest (get FIELDS…, workon PATHS…) still takes the command's options
         tokens = list(argv)
         while tokens:
             token = tokens.pop(0)
             if token == "--" and rest is not None:
-                rest_tokens = tokens
+                rest_tokens += tokens
                 break
-            if rest is not None and "--" not in tokens and len(positional_tokens) >= required_before_rest \
-                    and not token.startswith("-"):
-                rest_tokens = [token, *tokens]
-                break
+            if not in_rest and rest is not None and "--" not in tokens \
+                    and len(positional_tokens) >= required_before_rest and not token.startswith("-"):
+                if not rest.optional:  # exec COMMAND…: everything after is the command's own
+                    rest_tokens = [token, *tokens]
+                    break
+                in_rest = True
             if token.startswith("-") and token != "-" and not _is_number(token):
                 name, eq, inline = token.partition("=")
                 param = by_name.get(name)
@@ -238,7 +241,7 @@ class CommandTable:
                     raise UsageError(f"argument {name}: expected a value")
                 values[param.name] = _convert(param, name, raw)
                 continue
-            positional_tokens.append(token)
+            (rest_tokens if in_rest else positional_tokens).append(token)
         self._assign(command, positional_tokens, values)
         if rest is not None:
             if not rest_tokens and not rest.optional:

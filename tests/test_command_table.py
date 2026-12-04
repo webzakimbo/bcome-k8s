@@ -208,3 +208,28 @@ class TestVerbatim:
     def test_usage(self, kubectl: tuple[CommandTable, Command]) -> None:
         t, command = kubectl
         assert t.usage(command) == "kc [ARGS...]"
+
+
+class TestOptionsAmongAnOptionalRest:
+    """`get PATH FIELDS… -o json`: an optional rest still takes the command's own options; a required one
+    (`exec COMMAND…`) keeps everything after it for the command it runs."""
+
+    def command(self, optional: bool) -> Command:
+        return Command("c", "", "Inspect", noop, params=(
+            Param("path", positional=True, optional=True),
+            Param("words", positional=True, rest=True, optional=optional),
+            Param("output", short="-o", choices=("json", "yaml")),
+            Param("flag", flag=True, short="-f"),
+        ))
+
+    def test_options_after_an_optional_rest_are_options(self) -> None:
+        args = CommandTable().parse(self.command(optional=True), ["here", "a", "-o", "json", "b", "-f"])
+        assert (args["path"], args["words"], args["output"], args["flag"]) == ("here", ["a", "b"], "json", True)
+
+    def test_after_a_double_dash_everything_is_the_rest(self) -> None:
+        args = CommandTable().parse(self.command(optional=True), ["here", "--", "a", "-o", "json"])
+        assert (args["words"], args["output"]) == (["a", "-o", "json"], None)
+
+    def test_a_required_rest_keeps_what_follows(self) -> None:
+        args = CommandTable().parse(self.command(optional=False), ["a", "-o", "json"])
+        assert (args["words"], args["output"]) == (["a", "-o", "json"], None)

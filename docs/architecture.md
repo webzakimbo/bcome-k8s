@@ -96,7 +96,7 @@ Every place has exactly one path. Nodes are built lazily and cached.
 - **`table.py`:**
   - **`Command`:** name, summary, group, handler, `Param`s, `applies` predicate, `writes`, `prepare` hook, `scoped`.
   - **`CommandTable`:** registration (scoped commands may share a name; nothing may shadow a built-in) and `get(name, node)`.
-  - **Parsing:** a small purpose-built parser, with optional positionals before required ones, `rest` positionals, `--`, negative numbers, and `--opt=value`. It also produces the `usage` and `details` used by `help`.
+  - **Parsing:** a small purpose-built parser, with optional positionals before required ones, `rest` positionals, `--`, negative numbers, and `--opt=value`. An optional `rest` (`get FIELDS…`, `workon PATHS…`, a plugin's `VALUES`) still takes the command's own options among its words; a required one (`exec COMMAND…`) keeps everything after it, and `--` ends options for both. It also produces the `usage` and `details` used by `help`.
 - **`builtin.py`:** all 24 built-in commands and their rendering. Each declares where it applies, so `help` and completion only offer what works at the current node.
 - **Data, then drawing:** commands that offer `-o json|yaml` (`ls`, `env`, `events`, `decode`) build their data first (`_raw_of`, `_env_data`, `_event_records`) and either emit it (`_emit`) or render a table from it, so the two can't disagree. `ls` keeps Kubernetes' objects as they are and adds bcome's view under a `bcome` key (`_with_view`: path and `Status.to_dict()`); event records carry the bcome path of their object, or `None` for a kind bcome doesn't list (D43).
 - **`verbatim` commands:** `k` and `helm` set `verbatim=True`, so the table hands every word after the name to the tool untouched (leading flags and `--` included) instead of parsing options.
@@ -117,6 +117,9 @@ Every place has exactly one path. Nodes are built lazily and cached.
 The CLI half of D36's "I want to know something specific" (D47).
 
 - **`find TERM [PATH]`** (`_find_data`): from `/` (the default, not where you are) or a place, `_prefetch` loads every namespace below in parallel, then it gathers environments, clusters, namespaces and each namespace's apps and resources once (`search._namespace_contents`), never descending into apps or resources, which would repeat them under other paths. `search.rank` orders them as `go` does. It returns the first `--limit` (20) with their type and status, the total, and what couldn't be read.
+
+- **Fields** (`fields.py`): `compile_field` turns a word into a `Field`: one of bcome's own (`BCOME_FIELDS`: path, name, kind, namespace, env, status, health, reason, since, age), or JSONPath, accepted as kubectl writes it (`.spec.replicas`, `{.metadata.labels}`, `$.x`) and parsed by jsonpath-ng without the leading `$.`. A bad one is a `UsageError` naming the choices. `value(field, subject, now)` reads it from a `Subject` (an object or a container, with its path and status): one match is the value, several a list, none `None`.
+- **`get PATH [FIELDS…]`** (`cmd_get`): no fields gives `_raw_of(node)` (Kubernetes' fields plus `bcome`) as YAML or JSON; one field prints just its value (a list one item per line), for scripts; several, or `-o`, a mapping. `_get_prepare` treats a first word that looks like a field as a field, so `get .spec.replicas` works here.
 
 ## Status (`findings.py`, `cmd_status`)
 

@@ -5,7 +5,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 929 pass, coverage 96.0% (gate: 85%).
+- **Tests:** 943 pass, coverage 96.0% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 - **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on six local branches, stacked, none pushed or merged:
@@ -49,7 +49,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M4 on branch `m4-query` (off `m3-status`): `find` is done (D47); next `get`, then `query`.
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M4 on branch `m4-query` (off `m3-status`): `find` and `get` are done (D47); next `query`.
 
 ## The `ui` mock-ups
 

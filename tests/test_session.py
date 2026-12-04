@@ -739,6 +739,47 @@ class TestFind:
         assert all(m["path"].startswith("/prod") for m in data["matches"])
 
 
+class TestGet:
+    """`get` gives one object as data, or just the fields asked for (D47)."""
+
+    def test_one_field_prints_just_its_value(self, h: Harness) -> None:
+        assert h.run("get prod/shop/deploy/checkout .spec.replicas").strip() == "2"
+
+    def test_bcomes_own_fields(self, h: Harness) -> None:
+        assert h.run("get prod/shop/deploy/checkout status").strip() == "2/2"
+        assert h.run("get prod/shop/po/checkout-def reason").strip() == "CrashLoopBackOff"
+        assert h.run("get prod/shop/po/checkout-def health").strip() == "bad"
+
+    def test_several_fields_as_data(self, h: Harness) -> None:
+        data = json.loads(h.run("get prod/shop/deploy/checkout .spec.replicas status path -o json"))
+        assert data == {".spec.replicas": 2, "status": "2/2", "path": "/prod/shop/deploy/checkout"}
+
+    @pytest.mark.parametrize("field", [".spec.replicas", "spec.replicas", "$.spec.replicas", "{.spec.replicas}"])
+    def test_jsonpath_as_kubectl_writes_it_or_without_the_dot(self, h: Harness, field: str) -> None:
+        assert h.run(f"get prod/shop/deploy/checkout '{field}'").strip() == "2"
+
+    def test_one_match_is_a_value_several_are_a_list_none_is_null(self, h: Harness) -> None:
+        h.backend.namespaces["shop"][1] = f.pod("checkout-abc", labels={"app": "checkout"}, containers=("app", "envoy"))
+        images = ".spec.template.spec.containers[*].image"
+        assert json.loads(h.run(f"get prod/shop/deploy/checkout {images} -o json"))[images] == \
+            "registry.example/team/checkout:1.4.2"
+        assert json.loads(h.run("get prod/shop/po/checkout-abc .spec.containers[*].name -o json")) == {
+            ".spec.containers[*].name": ["app", "envoy"]}
+        assert json.loads(h.run("get prod/shop/deploy/checkout .spec.nope -o json")) == {".spec.nope": None}
+
+    def test_the_whole_object(self, h: Harness) -> None:
+        data = yaml.safe_load(h.run("get prod/shop/deploy/checkout"))
+        assert data["kind"] == "Deployment" and data["bcome"]["path"] == "/prod/shop/deploy/checkout"
+
+    def test_a_container(self, h: Harness) -> None:
+        assert h.run("get prod/shop/po/checkout-abc/app .image").strip() == "repo/app:1.0"
+        assert h.run("get prod/shop/po/checkout-abc/app status").strip() == "Running"
+
+    def test_a_broken_field(self, h: Harness) -> None:
+        out = h.run("get prod/shop/deploy/checkout '.spec['")
+        assert "isn't a field" in out and "JSONPath" in out
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")

@@ -14,6 +14,7 @@ from rich.text import Text
 from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig
 from bcome.errors import Aborted, BcomeError, KubectlError, NotFoundError, UsageError
+from bcome.fields import BCOME_FIELDS, Subject, compile_fields, value
 from bcome.findings import findings_for, rank
 from bcome.k8s.model import (
     Container,
@@ -672,6 +673,46 @@ def cmd_decode(session: Session, node: Node, args: dict[str, Any]) -> None:
 
 
 FIND_LIMIT = 20
+
+
+def _looks_like_field(word: str) -> bool:
+    return word in BCOME_FIELDS or word[:1] in (".", "{", "$")
+
+
+def _get_prepare(args: dict[str, Any]) -> dict[str, Any]:
+    """`get .spec.replicas` means here: a first word that is a field isn't a path."""
+    if args["path"] and _looks_like_field(args["path"]):
+        return {**args, "path": None, "fields": [args["path"], *(args["fields"] or [])]}
+    return args
+
+
+def _subject(node: Node) -> Subject:
+    env = node.cluster_node.path.lstrip("/") if node.cluster_node else ""
+    if isinstance(node, ContainerNode):
+        return Subject.of_container(node.path, node.container, env)
+    assert isinstance(node, ResourceNode)
+    return Subject.of_resource(node.path, node.resource, env)
+
+
+def cmd_get(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """One object as data, or only the fields asked for: one field prints just its value, for scripts."""
+    fields = compile_fields(args["fields"] or [])
+    if not fields:
+        _emit(session, _raw_of(node), args["output"] or "yaml")
+        return
+    subject = _subject(node)
+    values = {f.text: value(f, subject, session.now()) for f in fields}
+    if args["output"] or len(fields) > 1:
+        _emit(session, values, args["output"] or "yaml")
+        return
+    only = values[fields[0].text]
+    if isinstance(only, (dict, list)) and not all(isinstance(v, (str, int, float, bool)) for v in
+                                                    (only if isinstance(only, list) else [None])):
+        _emit(session, only, "yaml")
+    elif isinstance(only, list):
+        session.out_raw("\n".join(str(v) for v in only))
+    else:
+        session.out_raw("" if only is None else str(only))
 
 
 def _find_data(session: Session, term: str, node: Node, limit: int) -> dict[str, Any]:
@@ -1665,6 +1706,12 @@ def build_table() -> CommandTable:
                 aliases=("read",), applies=kinds("Secret"), where="a secret"),
         Command("status", "What isn't OK here and below, worst first", "Inspect", cmd_status, (PATH, OUTPUT),
                 many="together"),
+        Command("get", "One object as data, or only the fields asked for", "Inspect", cmd_get, (
+            PATH,
+            Param("fields", "bcome's fields (status, reason, age, …) or JSONPath (.spec.replicas)",
+                  positional=True, rest=True, optional=True),
+            OUTPUT,
+        ), applies=either(is_container, is_resource), prepare=_get_prepare, where="a resource or container"),
         Command("explain", "Everything about one thing: status, rollout, containers, events, failing logs, relations",
                 "Inspect", cmd_explain, (PATH, OUTPUT), applies=either(is_container, is_resource),
                 where="a resource or container"),

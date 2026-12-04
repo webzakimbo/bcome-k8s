@@ -10,6 +10,8 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 **Added**
 
+- `get [PATH] [FIELDS...]`: one object as data, or only the fields asked for: bcome's own (`status`, `reason`, `age`, …) or JSONPath as kubectl writes it (`.spec.replicas`). One field prints just its value: `bcome get prod/shop/deploy/checkout .spec.replicas`.
+- Options can now follow an optional list of words: `workon PATHS... --add` works as `workon --add PATHS...` does.
 - `find TERM [PATH]`: every match for part of a name, everywhere unless given a place, with its type and status, without going there. `--limit`, `-o json|yaml`. A project plugin named `find`, `get` or `query` no longer loads.
 - `@check` in plugins: findings a team knows about (a queue backlog, a certificate close to expiry) that `status` ranks with bcome's own; `ctx.finding(...)` builds them. A failing check is reported and skipped. Findings carry a `source` (`bcome` or `check NAME`).
 - `explain [PATH]`: everything about one resource or container in one go: status, conditions, rollout, containers and their last exits, recent events, the last log lines of failing containers, and relations. `-o json|yaml`.
