@@ -427,3 +427,12 @@ Decided on 4 December 2026, building M7; the user asked for plugins (an RDS clie
 - **One panel at a time, bound to where it was opened.** A new panel command ends the one before (if it is waiting); closing a busy one ends it at its next line. Leaving `ui` ends it.
 - **Not yet:** a plugin choosing its panel's width or showing something other than text (tables and messages render as in the shell); several panels.
 
+## D59. `ui` per call, and testing how `bcome ui` runs a project's commands
+
+Decided on 4 December 2026, from a review of the plugin guide by an agent upgrading a project's plugins.
+
+- **`ui` can be a function of the arguments** (`ctx.args`), returning `"pane"`, `"panel"` or `"terminal"`, as `Command.terminal` already could for built-ins (`logs -f`). One command whose actions differ (print for `check`, attach for `psql`) no longer has to be split or give every action the terminal. A function that returns anything else is a `UsageError` naming the plugin, shown in the output pane.
+- **The guide says when the check happens:** `bcome ui` chooses the surface before the command starts, but the refusal inside the pane happens only when `ctx.attach` is called, after the command's earlier steps (confirmations, aws calls, pods started). Declaring `ui` is how authors avoid wasted work; bcome can't know in advance what a plugin will call.
+- **`PluginSession.ui_surface(line)` and `run_in_ui(line)`:** where `bcome ui` would run a line, and running it that way (captured, questions and `ctx.lines` from `answers`, `ctx.attach` refused), without Textual. Projects test their declarations where their plugins live. The runner's surface for the output pane is called `"pane"`, the plugin word.
+- **The guide names `bcome ui`,** matching its messages, and says what `sys.stdin.isatty()` gives in each place and what agents can't do (questions, `ctx.lines`, `ctx.attach`).
+

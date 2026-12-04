@@ -199,19 +199,20 @@ def _parsed(session: object, place: Node, line: str) -> tuple[object, dict] | No
 
 def surface_for(session: object, place: Node, line: str) -> str:
     """Where `ui` runs a line (D56, D57): "logs" (the logs pane, following), "kubectl" or "helm" (that tool's
-    pane), "panel" (a plugin's full-height panel), "terminal", or "output"."""
+    pane), "panel" (a plugin's full-height panel), "terminal", or "pane" (the output pane). A plugin's `ui`
+    function that returns something else raises UsageError."""
     parsed = _parsed(session, place, line)
     if parsed is None:
-        return "output"
+        return "pane"
     command, args = parsed
     if command.name == "logs" and not args.get("no_follow"):  # type: ignore[attr-defined]
         return "logs"
-    if command.panel:  # type: ignore[attr-defined]
+    if command.needs_panel(args):  # type: ignore[attr-defined]
         return "panel"
     tool = TOOLS.get(command.name)  # type: ignore[attr-defined]
     if tool is not None:  # the tool's pane, unless the line wants a TTY
         return "terminal" if tool.wants_terminal(args.get("args") or []) else tool.name
-    return "terminal" if command.needs_terminal(args) else "output"  # type: ignore[attr-defined]
+    return "terminal" if command.needs_terminal(args) else "pane"  # type: ignore[attr-defined]
 
 
 @dataclass(frozen=True)

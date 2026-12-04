@@ -23,10 +23,10 @@ class TestSurface:
     @pytest.mark.parametrize("line, place, wanted", [
         ("logs", "/prod/shop/po/checkout-abc", "logs"),
         ("logs -f --tail 5", "/prod/shop/deploy/checkout", "logs"),
-        ("logs --no-follow", "/prod/shop/po/checkout-abc", "output"),
+        ("logs --no-follow", "/prod/shop/po/checkout-abc", "pane"),
         ("shell", "/prod/shop/po/checkout-abc", "terminal"),
-        ("status", "/prod", "output"),
-        ("logs --nonsense", "/prod/shop", "output"),  # the output pane says what's wrong
+        ("status", "/prod", "pane"),
+        ("logs --nonsense", "/prod/shop", "pane"),  # the output pane says what's wrong
     ])
     def test_which(self, h: Harness, line: str, place: str, wanted: str) -> None:
         assert surface_for(h.session, h.session.resolve(place), line) == wanted

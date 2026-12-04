@@ -1,6 +1,6 @@
 # Plugins
 
-Plugins add your own commands. A plugin is a Python file in `bcome/plugins/`; bcome loads every one at startup. Plugin commands get completion and `help`, and work from your own shell, like built-in ones.
+Plugins add your own commands. A plugin is a Python file in `bcome/plugins/`; bcome loads every one at startup. Plugin commands get completion and `help`, and run everywhere built-in ones do: in the bcome shell, in one-off runs from your own shell (`bcome dev/store hello`), in the full-screen view `bcome ui`, and for agents through `bcome mcp` if you serve them.
 
 **Plugins are code you run.** bcome imports every `bcome/plugins/*.py` of the project it finds when it starts, before you type anything, and that code runs with your permissions: your AWS credentials and SSO session, your kubeconfig, your files and your network. Only run bcome in project directories you trust, and review changes to plugins as you would any code that can act on your clusters. A checkout someone sent you, or a branch you are reviewing, can run its plugins the moment you start bcome inside it.
 
@@ -28,7 +28,7 @@ dev store ❯ hello
 - A plugin that fails to import is reported as a warning and skipped; everything else still works.
 - A plugin can't take the name of a built-in command (`ls`, `logs`, …). Two plugin commands can share a name if they apply to different places, which is how one `api` command per service works.
 - Import only from `bcome.plugins` (and `bcome.errors` for errors). Everything else in bcome is internal and may change.
-- Talk to the user only through `ctx`: print with `ctx.out`, `ctx.table`, `ctx.info` and the rest, and ask with `ctx.ask`, `ctx.value`, `ctx.confirm` or `ctx.lines`. They work in the shell, from your own shell, and in the [full-screen view](11-full-screen.md), where `print()` and `input()` would write over the screen.
+- Talk to the user only through `ctx`: print with `ctx.out`, `ctx.table`, `ctx.info` and the rest, and ask with `ctx.ask`, `ctx.value`, `ctx.confirm` or `ctx.lines`. They work wherever the command runs; in `bcome ui`, `print()` and `input()` would write over the screen.
 
 ## `@command`
 
@@ -51,10 +51,10 @@ command(name, summary="", group="Plugins", *,
 | `params` | the command's arguments; see below. Default: any number of `key=value` words |
 | `writes` | `True` if it changes things: bcome then asks for confirmation in protected environments before calling you |
 | `many` | what the command does with a [`workon` selection](06-commands.md#working-on-a-selection) when run with no path: `"each"` (the default: bcome calls you once per selected target, with `ctx.node` set to it), `"together"` (bcome calls you once, and `ctx.targets` holds every target), `"one"` (refused while a selection is set) or `"ignore"` (run where the user is) |
-| `mcp` | `True` serves the command to AI agents through [`bcome mcp`](10-agents.md#your-own-commands), as a tool of the same name. Only for commands that only read: `writes=True` with `mcp=True` doesn't load |
-| `sensitive` | with `mcp=True`: served only when the project's `mcp: sensitive` is true. Set it when the output holds secrets or text from inside the cluster (log lines, messages) |
-| `ui` | how the [full-screen view](11-full-screen.md) runs it: `"pane"` (the default: its output in the output pane, `ctx.ask` and confirmations in a dialog), `"panel"` (a full-height panel of its own beside the list, with a prompt for `ctx.lines`: a console, see [below](#a-console-in-a-panel)) or `"terminal"` (the view steps aside and gives it the terminal). Set `"terminal"` when the command uses `ctx.attach` or starts a program that reads the keyboard itself |
 | `per` | the level each selected target is taken at: `"node"` (default), `"namespace"` or `"cluster"`, each once. A command that queries a whole namespace or environment sets this so it isn't run twice for two things in the same place |
+| `mcp` | `True` serves the command to AI agents through [`bcome mcp`](10-agents.md#your-own-commands), as a tool of the same name. Only for commands that only read: `writes=True` with `mcp=True` doesn't load. An agent can't answer questions or use a terminal: `ctx.ask`, `ctx.value` prompts, `ctx.lines` and `ctx.attach` stop the command with a message when an agent runs it, so serve commands that print their answer |
+| `sensitive` | with `mcp=True`: served only when the project's `mcp: sensitive` is true. Set it when the output holds secrets or text from inside the cluster (log lines, messages) |
+| `ui` | how `bcome ui` runs it: `"pane"` (default), `"panel"` or `"terminal"`, or a function of the arguments that returns one. See [In `bcome ui`](#in-bcome-ui) |
 
 `help` lists a plugin command only where these match, under its `group`, and `help NAME` says where that is (for example `where: a svc, in namespace store`).
 
@@ -135,7 +135,7 @@ def flag(ctx):
 | `ctx.value(name, prompt=None, required=False, default=None, choices=())` | the `name=…` argument if given, otherwise asks. Blank answers give `default` (or `None`); `required` asks again |
 | `ctx.ask(prompt)` | ask a free-form question. Ctrl-C/Ctrl-D cancels the command cleanly |
 | `ctx.lines(prompt="> ")` | the lines the user types, one at a time, for a console-style command: `for line in ctx.lines("sql> "):`. Blank lines are skipped; it ends on `\q`, `exit`, `quit` or Ctrl-D. From the prompt in the shell; from the panel's prompt in the full-screen view with `ui="panel"` |
-| `ctx.confirm(action)` | in a protected environment, ask for its name; anything else cancels the command. Does nothing elsewhere. The answer is read from standard input, so a script can send it; a command that must only be run by a person should check `sys.stdin.isatty()` and raise `UsageError` first |
+| `ctx.confirm(action)` | in a protected environment, ask for its name; anything else cancels the command. Does nothing elsewhere. In the shell and in one-off runs the answer is read from standard input, so a script can pipe it in; in `bcome ui` it is typed into a dialog. A command that must only be run by a person can check `sys.stdin.isatty()` and raise `UsageError` first: it is false when input is piped in, and true at a terminal and in `bcome ui`, where a person is typing. Agents never get to answer: `bcome mcp` stops any command that asks |
 
 **Cluster**
 
@@ -143,7 +143,7 @@ def flag(ctx):
 |---|---|
 | `ctx.kubectl(args, namespace=None, input=None)` | run kubectl and return its output; defaults to the current namespace. `input` is sent on kubectl's stdin and never logged: use it for secrets instead of putting them in arguments |
 | `ctx.get_json(args, namespace=None)` | the same with `-o json`, parsed |
-| `ctx.attach(args, namespace=None)` | run kubectl on the terminal until it exits (`exec -it`, `logs -f`, `run -it`) and return its exit code. Ctrl-C goes to kubectl, not to bcome. A command that uses it declares `ui="terminal"`; run in the full-screen view's output pane, it stops with a message saying so |
+| `ctx.attach(args, namespace=None)` | run kubectl on the terminal until it exits (`exec -it`, `logs -f`, `run -it`) and return its exit code. Ctrl-C goes to kubectl, not to bcome. In `bcome ui` it needs `ui="terminal"` for the actions that use it, and for agents it is refused: in both cases the check happens when `ctx.attach` is called, after the command's earlier steps have run (see [In `bcome ui`](#in-bcome-ui)) |
 | `ctx.aws(args, parse=True)` | run the aws CLI with this environment's `profile` and `region` from `networks.yml`. Returns parsed JSON (adds `--output json`), or the trimmed text with `parse=False`. Expired sessions get the same `login` hint as kubectl |
 | `ctx.service(name=None)` | a Service in this namespace; without a name, the service (or app) you are on |
 | `ctx.finding(text, health="warn", reason="", since=None)` | a problem for `status` to report, from a [`@check`](#check): `text` as shown, `health` `"warn"` or `"bad"`, `reason` a short CamelCase code (default: the check's name), `since` a `datetime` or a Kubernetes timestamp. Its path is where the check ran |
@@ -164,7 +164,7 @@ Text from clusters and HTTP responses is always shown as-is, never interpreted a
 
 ## A console in a panel
 
-Some commands are conversations: a SQL console on a namespace's database, a cache client, an admin API you query again and again. Write them with `ctx.lines` and give them a panel:
+Some commands are conversations: a SQL console on a namespace's database, a cache client, an admin API you query again and again. Write them with `ctx.lines`:
 
 ```python
 from bcome.plugins import command
@@ -172,27 +172,45 @@ from bcome.plugins import command
 
 @command("sql", "Query this namespace's database", namespace="*", ui="panel")
 def sql(ctx):
-    pod = ctx.service("postgres-client")  # or wherever your client runs
+    client = ctx.service("postgres-client")  # the Service in front of a pod that has psql
     ctx.info(f"{ctx.env}/{ctx.namespace}: one query per line, \\q to end")
     for line in ctx.lines("sql> "):
-        ctx.out(ctx.kubectl(["exec", f"svc/{pod.name}", "--", "psql", "-c", line]))
+        ctx.out(ctx.kubectl(["exec", f"svc/{client.name}", "--", "psql", "-c", line]))
 ```
 
-In the shell, `sql` prints its banner and reads queries from the prompt until `\q`. In the full-screen view it opens a full-height panel beside a narrowed list, with its own prompt; everything it prints (`ctx.out`, `ctx.table`, `ctx.info`…) goes there. Between lines the page is yours: move around, run commands, follow logs; the panel stays where it was opened and waits. `x` closes it, which ends the command as `\q` would.
+In the shell, `sql` prints its banner and reads queries from the prompt until `\q`. With `ui="panel"`, `bcome ui` gives it a panel of its own (see below). The same code serves both.
 
-Nothing in the plugin knows about the full-screen view: the same code serves both.
+## In `bcome ui`
 
-## In the full-screen view
+Every plugin command also runs in `bcome ui`, the [full-screen view](11-full-screen.md), at the place the page shows. `ui` on `@command` says how:
 
-Every plugin command runs in the [full-screen view](11-full-screen.md) too, at the place the page shows. Most need nothing for it; `ui` on `@command` says when one does:
-
-| The command… | Declare | In the full-screen view |
+| The command… | `ui` | In `bcome ui` |
 |---|---|---|
-| prints a result, asks with `ctx.ask`, `ctx.value` or `ctx.confirm` | nothing (`ui="pane"`) | output in the output pane, questions in a dialog |
-| reads line after line with `ctx.lines` (a console) | `ui="panel"` | a full-height panel with its own prompt |
-| uses `ctx.attach`, or starts a program that reads the keyboard itself | `ui="terminal"` | the view steps aside and gives it the terminal; `enter` comes back |
+| prints a result, asks with `ctx.ask`, `ctx.value` or `ctx.confirm` | `"pane"` (the default) | output in the output pane, questions in a dialog |
+| reads line after line with `ctx.lines` (a console) | `"panel"` | a full-height panel beside a narrowed list, with its own prompt. Between lines the page is free: move, run commands, follow logs. `\q` in its prompt, or `x`, ends the command |
+| uses `ctx.attach`, or starts a program that reads the keyboard itself | `"terminal"` | the view steps aside and gives it the terminal; `enter` comes back afterwards |
 
-A command that calls `ctx.attach` without `ui="terminal"` stops in the output pane with a message saying so; in the shell it runs on the terminal.
+**The check happens at the call.** `bcome ui` decides how to run a command before it starts, from `ui`. Inside the output pane, `ctx.attach` stops the command with a message naming the fix, but only when it is called: whatever the command did before has already happened (confirmations, aws calls, pods started, files written). Declare `ui` so the work is never done for nothing.
+
+**Commands whose actions differ.** `ui` covers the whole command unless you give a function. It receives the parsed arguments (what `ctx.args` holds) and returns the surface for that run:
+
+```python
+from bcome.plugins import Param, command
+
+
+def surface(args):
+    return "terminal" if args["action"] in ("psql", "cli") else "pane"
+
+
+@command("db", "Check, describe or open the database", namespace="store",
+         params=(Param("action", positional=True, choices=("check", "describe", "psql", "cli")),), ui=surface)
+def db(ctx):
+    ...
+```
+
+`db check` and `db describe` then print in the pane, and `db psql` gets the terminal. The other choices: split the attaching actions into their own command, or accept `ui="terminal"` for all of them (the printing actions then also take the terminal, and need `enter` to come back).
+
+Test how `bcome ui` runs your commands with `s.ui_surface(line)` and `s.run_in_ui(line)` (see [Testing plugins](#testing-plugins)).
 
 ## Errors
 
@@ -357,8 +375,10 @@ Run it with any Python environment that has bcome and pytest installed, e.g. a c
 | `PluginSession(project_root, namespaces, answers=(), crd_kinds=())` | a session over your project. `namespaces` is `{namespace: [objects]}`, the same for every cluster in `networks.yml`. `answers` are typed into prompts in order, `ctx.lines` included; when they run out, the prompt is cancelled (and `ctx.lines` ends) |
 | `s.workon(*patterns)` | set a selection, as `workon` does; lines run afterwards without a path act on it |
 | `s.run(line)`, `s.run_at(path, line)` | run a line as if typed (after `cd path`), returning everything it printed |
+| `s.ui_surface(line)` | where `bcome ui` would run the line here: `"pane"`, `"panel"`, `"terminal"`, `"logs"`, `"kubectl"` or `"helm"`. Checks your `ui` declarations, functions included |
+| `s.run_in_ui(line)` | run the line here as `bcome ui` would and return what it printed: in the output pane or a panel, with questions and `ctx.lines` answered from `answers` and `ctx.attach` refused, or on the terminal for a `"terminal"` command. A command that attaches without declaring it prints the fix: test with `assert "needs the terminal" not in s.run_in_ui("db psql")` |
 | `s.cwd`, `s.prompts`, `s.load_errors` | where the session is, every prompt shown, and plugin load errors |
-| `s.backend` | the fake cluster: `.interactive_calls`, `.text_calls` and `.text_inputs` record kubectl calls and their stdin, `.piped_calls` the kubectl shell lines that use a pipe, `.helm_calls` helm commands, `.stream_calls` the `logs` of several pods (set `.stream_lines["pod/x"] = [...]` to give them output), and `.captured_calls` what the full-screen view runs into its panes, as (tool, args, namespace, pipeline) (`.captured_lines` is their output); `.aws_calls` records aws calls. Set `.text_result` and `.exit_code` to control kubectl results (and `.pipe_exit_code` for the local side of a pipe), and `.aws_results["rds describe-db-clusters"] = {...}` (a dict, string, or function of the arguments) to answer aws calls by their first two words |
+| `s.backend` | the fake cluster: `.interactive_calls`, `.text_calls` and `.text_inputs` record kubectl calls and their stdin, `.piped_calls` the kubectl shell lines that use a pipe, `.helm_calls` helm commands, `.stream_calls` the `logs` of several pods (set `.stream_lines["pod/x"] = [...]` to give them output), and `.captured_calls` the kubectl and helm calls `s.run_in_ui` runs into a pane, as (tool, args, namespace, pipeline) (`.captured_lines` is their output); `.aws_calls` records aws calls. Set `.text_result` and `.exit_code` to control kubectl results (and `.pipe_exit_code` for the local side of a pipe), and `.aws_results["rds describe-db-clusters"] = {...}` (a dict, string, or function of the arguments) to answer aws calls by their first two words |
 | `s.run("status PATH -o json")` | what `status` reports, your checks included, as data: test a `@check` against objects you put in `namespaces` |
 | `with s.tunnels(port) as opened:` | every `ctx.port_forward` yields `port` instead of running kubectl, so `ctx.http` reaches a test HTTP server you start on that port. `opened` collects `(target, remote_port, namespace)` |
 | `item(kind, name, namespace, **fields)`, `service(…)`, `deployment(…)`, `pod(…)` | build Kubernetes objects for `namespaces` |

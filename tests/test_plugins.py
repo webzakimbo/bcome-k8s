@@ -339,6 +339,20 @@ class TestClusterAwsAttach:
         finally:
             del plugins._PENDING[before:]
 
+    def test_ui_can_depend_on_the_arguments(self) -> None:
+        from bcome import plugins
+        before = len(plugins._PENDING)
+        try:
+            command("db", ui=lambda args: "terminal" if args.get("action") == "psql" else "pane")(lambda ctx: None)
+            command("odd", ui=lambda args: "window")(lambda ctx: None)
+            db, odd = plugins._PENDING[before:]
+            assert db.needs_terminal({"action": "psql"}) and not db.needs_terminal({"action": "check"})
+            assert not db.needs_panel({"action": "check"})
+            with pytest.raises(UsageError, match="ui returned 'window'"):
+                odd.needs_terminal({})
+        finally:
+            del plugins._PENDING[before:]
+
     def test_lines_reads_until_the_user_leaves(self, project_dir: Path) -> None:
         h = Harness(project_dir, cluster_backend(), answers=["select 1", "", "   ", "  select 2 ", "\\q", "never"])
         ctx = Ctx(h.session, h.session.resolve("/prod/shop"), {})

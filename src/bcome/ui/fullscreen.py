@@ -606,7 +606,11 @@ class NodePage(App[Node]):
         if self.running is not None:
             self.notify(f"Wait for '{self.running}' to finish.", severity="warning")
             return
-        surface = surface_for(self.session, self.place, line)
+        try:
+            surface = surface_for(self.session, self.place, line)
+        except BcomeError as exc:
+            surface = "pane"  # the line runs into the output pane, after saying what is wrong
+            self.query_one("#output", RichLog).write(Text(f"✗ {exc.message}", style=PALETTE["red"]))
         if surface == "logs":
             self.open_logs(line)
             return

@@ -132,7 +132,7 @@ def command(
     per: str = "node",
     mcp: bool = False,
     sensitive: bool = False,
-    ui: str = "pane",
+    ui: str | Callable[[dict[str, Any]], str] = "pane",
 ) -> Callable[[Callable[[Ctx], None]], Callable[[Ctx], None]]:
     """Register a plugin command. By default it takes key=value arguments, available as ctx.values.
 
@@ -144,11 +144,20 @@ def command(
     `ui` says how `bcome ui` runs it: "pane" (default: its output in the page's output pane, questions in a
     dialog), "panel" (a full-height panel of its own, with a prompt for `ctx.lines`: consoles such as a SQL
     client written as a plugin) or "terminal" (the page steps aside, for `ctx.attach` or another program).
+    It can be a function of the parsed arguments (`ctx.args`) returning one of those, for a command whose
+    actions differ: `ui=lambda args: "terminal" if args["action"] == "psql" else "pane"`.
     """
     if mcp and writes:
         raise ValueError(f"mcp=True is for commands that only read; '{name}' writes")
-    if ui not in UI_MODES:
+    if not callable(ui) and ui not in UI_MODES:
         raise ValueError(f"ui must be one of {', '.join(UI_MODES)}, not {ui!r}")
+
+    def surface(args: dict[str, Any]) -> str:
+        chosen = ui(args) if callable(ui) else ui
+        if chosen not in UI_MODES:
+            raise UsageError(f"'{name}': its ui returned {chosen!r}, not one of {', '.join(UI_MODES)}",
+                             hint="Fix the plugin's @command(..., ui=...).")
+        return chosen
     if many not in MANY_MODES:
         raise ValueError(f"many must be one of {', '.join(MANY_MODES)}, not {many!r}")
     if per not in PER_LEVELS:
@@ -163,7 +172,9 @@ def command(
             name, summary or (doc[0] if doc else ""), group, handler,
             params=tuple(params) if params is not None else (VALUES,),
             applies=selector.matches, writes=writes, scoped=True, where=selector.describe(), many=many, per=per,
-            mcp=mcp, sensitive=sensitive, terminal=ui == "terminal", panel=ui == "panel",
+            mcp=mcp, sensitive=sensitive,
+            terminal=(lambda args: surface(args) == "terminal") if callable(ui) else ui == "terminal",
+            panel=(lambda args: surface(args) == "panel") if callable(ui) else ui == "panel",
         ))
         return fn
     return decorator

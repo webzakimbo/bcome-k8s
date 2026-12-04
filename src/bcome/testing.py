@@ -207,6 +207,30 @@ class PluginSession:
         self.session.run_line(line)
         return self._buffer.getvalue()
 
+    def ui_surface(self, line: str) -> str:
+        """Where `bcome ui` would run this line, here: "pane" (the output pane), "panel", "terminal", "logs",
+        "kubectl" or "helm"."""
+        from bcome.ui.runner import surface_for
+        return surface_for(self.session, self.session.cwd, line)
+
+    def run_in_ui(self, line: str) -> str:
+        """Run one line here as `bcome ui` would, and return what it printed: in the output pane or a panel
+        (questions and `ctx.lines` answered from `answers`, `ctx.attach` refused), or on the terminal for a
+        "terminal" command. kubectl and helm lines run as in their pane; `logs` runs once, as in the output pane."""
+        from rich.text import Text
+
+        from bcome.toolshell import TOOLS
+        from bcome.ui.runner import run_captured, tool_words
+        surface = self.ui_surface(line)
+        if surface == "terminal":
+            return self.run(line)
+        tool = next((t for t in TOOLS.values() if t.name == surface), None)
+        printed: list[str] = []
+        run_captured(self.session, self.session.cwd, tool_words(line) if tool else line,
+                     lambda text: printed.append(Text.from_ansi(text).plain), self._ask, width=200, tool=tool,
+                     read_line=self._ask if surface == "panel" else None)
+        return "\n".join(printed) + ("\n" if printed else "")
+
     def workon(self, *patterns: str) -> str:
         """Select paths, as `workon` does; commands run afterwards without a path act on them."""
         import shlex

@@ -618,7 +618,7 @@ class TestLogsPane:
             await pilot.press("ctrl+c")
             await settle(pilot, app)
             return [app.running, output_of(app)]
-        monkeypatch.setattr(fullscreen, "surface_for", lambda session, place, line: "output")
+        monkeypatch.setattr(fullscreen, "surface_for", lambda session, place, line: "pane")
         (running, text), _, _ = drive(h, "/prod/shop", steps)
         assert running is None and "stopped" in text
 
@@ -887,3 +887,21 @@ class TestPanel:
 def test_the_age_timer_after_the_page_has_closed(h: Harness) -> None:
     _, _, app = drive(h, "/prod", nothing)
     app._draw_title()  # its widgets are gone: nothing to draw, and no error
+
+
+def test_a_plugins_ui_that_returns_nonsense_is_reported(project_dir: Path) -> None:
+    from bcome.plugins import load_plugins
+    h = Harness(project_dir, cluster_backend())
+    path = project_dir / "bcome" / "plugins"
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "odd.py").write_text('from bcome.plugins import command\n\n'
+                                 '@command("odd", ui=lambda args: "window")\n'
+                                 'def odd(ctx):\n    ctx.info("ran")\n')
+    assert load_plugins(path, h.session.table) == []
+
+    async def steps(app: NodePage, pilot: Any) -> str:
+        app.run_line("odd")
+        await settle(pilot, app)
+        return output_of(app)
+    text, _, _ = drive(h, "/prod/shop", steps)
+    assert "its ui returned 'window'" in text

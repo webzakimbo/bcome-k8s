@@ -220,3 +220,71 @@ class TestAwsAndStdinInTests:
         assert s.backend.text_inputs == ["secret-value"]
         assert s.backend.interactive_calls[-1] == (["exec", "-it", "p", "--", "sh"], "store")
         assert "exit 3" in out
+
+
+DB_PLUGIN = """\
+from bcome.plugins import Param, VALUES, command
+
+def surface(args):
+    return "terminal" if args["action"] in ("psql", "cli") else "pane"
+
+@command("db", "A database: check, describe or psql", namespace="store",
+         params=(Param("action", positional=True, choices=("check", "describe", "psql")), VALUES), ui=surface)
+def db(ctx):
+    ctx.info(f"{ctx.args['action']} on {ctx.namespace}")
+    if ctx.args["action"] == "psql":
+        ctx.attach(["exec", "-it", "deploy/catalog-api", "--", "psql"])
+
+@command("attaches", "Attaches without saying so", namespace="store")
+def attaches(ctx):
+    ctx.info("prepared")
+    ctx.attach(["exec", "-it", "deploy/catalog-api", "--", "sh"])
+
+@command("sql", "A console", namespace="store", ui="panel")
+def sql(ctx):
+    for line in ctx.lines("sql> "):
+        ctx.info(f"ran {line}")
+"""
+
+
+class TestTheFullScreenView:
+    """How `bcome ui` would run a project's commands, without Textual (D59)."""
+
+    @pytest.fixture
+    def s(self, project: Path) -> PluginSession:
+        (project / "bcome" / "plugins" / "db.py").write_text(DB_PLUGIN)
+        session = PluginSession(project, CLUSTER)
+        assert session.load_errors == []
+        session.run("cd dev/store")
+        return session
+
+    @pytest.mark.parametrize("line, wanted", [("db check", "pane"), ("db psql", "terminal"), ("attaches", "pane"),
+                                              ("sql", "panel"), ("logs", "logs"), ("k get pods", "kubectl"),
+                                              ("shell", "terminal")])
+    def test_where_each_line_runs(self, s: PluginSession, line: str, wanted: str) -> None:
+        if line == "shell":
+            s.run("cd deploy/catalog-api")
+        assert s.ui_surface(line) == wanted
+
+    def test_a_pane_command_runs_as_in_the_pane(self, s: PluginSession) -> None:
+        assert "check on store" in s.run_in_ui("db check") and not s.backend.interactive_calls
+
+    def test_attach_without_terminal_is_refused_after_what_came_before(self, s: PluginSession) -> None:
+        out = s.run_in_ui("attaches")
+        assert "prepared" in out and "needs the terminal" in out and 'ui="terminal"' in out
+        assert not s.backend.interactive_calls
+
+    def test_a_terminal_command_gets_the_terminal(self, s: PluginSession) -> None:
+        s.run_in_ui("db psql")
+        assert s.backend.interactive_calls[-1][0][:2] == ["exec", "-it"]
+
+    def test_a_panel_reads_its_lines_from_the_answers(self, project: Path) -> None:
+        (project / "bcome" / "plugins" / "db.py").write_text(DB_PLUGIN)
+        s = PluginSession(project, CLUSTER, answers=["select 1", "\\q"])
+        s.run("cd dev/store")
+        out = s.run_in_ui("sql")
+        assert "ran select 1" in out and s.prompts == ["sql> ", "sql> "]
+
+    def test_questions_are_answered_as_in_a_dialog(self, s: PluginSession) -> None:
+        s.answers[:] = ["Ada"]
+        assert "hello Ada" in s.run_in_ui("hello")

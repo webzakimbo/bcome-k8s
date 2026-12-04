@@ -42,7 +42,7 @@ Upgrade by running the same install command with `--force`, with the new tag if 
 
 - add the [optional extras](#optional-extras) you use again, if `ui` or `bcome mcp` asks for its extra;
 - refresh this guide with `bcome guide --force`;
-- check your project's plugins load: start bcome in the project, and any plugin that doesn't load is named in a warning. The [plugin guide](08-plugins.md) describes what plugins can use, including how they [run in the full-screen view](08-plugins.md#in-the-full-screen-view).
+- check your project's plugins load: start bcome in the project, and any plugin that doesn't load is named in a warning. The [plugin guide](08-plugins.md) describes what plugins can use, including how they [run in `bcome ui`](08-plugins.md#in-bcome-ui).
 
 ### Optional extras
 

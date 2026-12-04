@@ -1,6 +1,6 @@
 # Full-screen view
 
-`ui` opens a full-screen view of where you are, made for iTerm2 on a Mac. It is an early version: one place at a time, the way the shell works, the commands that apply there, and panes for output, logs, kubectl and Helm, with more to come (a running list of tunnels, an AI chat beside you).
+`bcome ui` (or `ui` in the bcome shell) opens a full-screen view of where you are, made for iTerm2 on a Mac. It is an early version: one place at a time, the way the shell works, the commands that apply there, and panes for output, logs, kubectl and Helm, with more to come (a running list of tunnels, an AI chat beside you).
 
 ```text
 dev store ❯ ui                 # here
@@ -59,7 +59,7 @@ Click a command in the bar, or type `:` and a command line, as you would in the 
 
 ## Plugin panels
 
-A plugin command made as a console (a SQL client, an admin API) opens a full-height panel when it runs here: the list narrows to a column of names beside it, and the panel has its own prompt for the command's lines. Between lines you can move, run commands and follow logs; the panel stays with the place it was opened at. `\q` in its prompt ends the command; `x` closes the panel and ends it too. Plugins choose this with `ui="panel"` (see [Plugins](08-plugins.md#a-console-in-a-panel)).
+A plugin command made as a console (a SQL client, an admin API) opens a full-height panel when it runs here: the list narrows to a column of names beside it, and the panel has its own prompt for the command's lines. Between lines you can move, run commands and follow logs; the panel stays with the place it was opened at. `\q` in its prompt ends the command; `x` closes the panel and ends it too. Plugins choose this with `ui="panel"` (see [Plugins](08-plugins.md#in-bcome-ui)).
 
 ## Logs
 
