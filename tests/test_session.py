@@ -830,6 +830,55 @@ class TestQuery:
         assert "isn't a field" in h.run("query '/prod/shop/po/*' '.spec['")
 
 
+class TestEnvironmentsThatDontAnswer:
+    """Commands that read many environments skip one that doesn't answer in time, and kill its calls (D50)."""
+
+    @pytest.fixture()
+    def slow(self, project_dir: Path) -> Any:
+        import threading
+        (project_dir / "bcome" / "bcome-eks.yml").write_text("environment_timeout: 1s\n")
+        h = Harness(project_dir, cluster_backend())
+        release = threading.Event()
+        cancelled: list[bool] = []
+
+        def stalls() -> list[Any]:
+            release.wait(10)
+            raise KubectlError("killed")
+        h.session.resolve("/dev").children = stalls  # type: ignore[method-assign]
+        h.backend.cancel = lambda: cancelled.append(True)  # type: ignore[attr-defined]
+        yield h, cancelled
+        release.set()
+
+    def timed(self, h: Harness, line: str) -> tuple[Any, float]:
+        import time
+        started = time.monotonic()
+        out = h.run(line)
+        return out, time.monotonic() - started
+
+    @pytest.mark.parametrize("line", ["find checkout -o json", "status / -o json"])
+    def test_skipped_named_and_cancelled(self, slow: Any, line: str) -> None:
+        h, cancelled = slow
+        out, took = self.timed(h, line)
+        data = json.loads(out)
+        assert took < 4
+        assert data["unreadable"][0]["path"] == "/dev"
+        assert "didn't answer within 1s" in data["unreadable"][0]["error"]
+        assert "bcome dev login" in data["unreadable"][0]["hint"] and cancelled
+
+    def test_query_across_environments(self, slow: Any) -> None:
+        h, cancelled = slow
+        out, took = self.timed(h, "query '/*/shop/deploy/checkout' name -o json")
+        data = json.loads(out)
+        assert took < 4 and [r["path"] for r in data["rows"]] == ["/prod/shop/deploy/checkout"]
+        assert data["unreadable"][0]["path"] == "/dev" and cancelled
+
+    def test_for_people_it_says_so(self, slow: Any) -> None:
+        h, _ = slow
+        out, _ = self.timed(h, "find checkout")
+        assert "Couldn't read /dev: dev didn't answer within 1s, so it was skipped" in out
+        assert "/prod/shop/app/checkout" in out
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")

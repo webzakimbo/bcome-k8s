@@ -28,7 +28,7 @@ _CLUSTER_KEYS = {
     "profile", "protected", "namespaces",
 }
 _SETTINGS_KEYS = {"kubeconfig", "kubectl_bin", "aws_bin", "helm_bin", "default_region", "request_timeout",
-                  "app_labels", "protected", "tunnel_ports", "status", "mcp"}
+                  "app_labels", "protected", "tunnel_ports", "status", "mcp", "environment_timeout"}
 _MCP_KEYS = {"environments", "sensitive"}
 _STATUS_KEYS = {"restarts", "pending", "ignore"}
 _DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
@@ -90,6 +90,7 @@ class Settings:
     helm_bin: str = "helm"
     default_region: str = ""
     request_timeout: str = "15s"
+    environment_timeout: timedelta = timedelta(seconds=10)  # how long commands that read many environments wait
     app_labels: tuple[str, ...] = ("app.kubernetes.io/name", "app", "k8s-app")
     protected: tuple[str, ...] = ()
     tunnel_ports: tuple[tuple[str, int], ...] = ()  # (absolute path pattern, local port), in file order
@@ -226,6 +227,9 @@ def load_settings(path: Path) -> Settings:
         if name == "mcp":
             values[name] = _mcp_settings(path, value)
             continue
+        if name == "environment_timeout":
+            values[name] = _duration(path, value, "'environment_timeout'")
+            continue
         if name in ("app_labels", "protected"):
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value) or \
                     (name == "app_labels" and not value):
@@ -269,7 +273,7 @@ def _status_settings(path: Path, value: Any) -> StatusSettings:
                 raise ConfigError(f"{path}: 'status': 'restarts' must be a whole number from 1")
             found[key] = item
         elif key == "pending":
-            found[key] = _duration(path, item)
+            found[key] = _duration(path, item, "'status': 'pending'")
         else:
             if not isinstance(item, list) or not all(isinstance(v, str) and v for v in item):
                 raise ConfigError(f"{path}: 'status': 'ignore' must be a list of reason codes, e.g. [NotReady]")
@@ -277,10 +281,10 @@ def _status_settings(path: Path, value: Any) -> StatusSettings:
     return StatusSettings(**found)
 
 
-def _duration(path: Path, value: Any) -> timedelta:
+def _duration(path: Path, value: Any, name: str) -> timedelta:
     match = _DURATION_RE.match(str(value)) if isinstance(value, str) and value else None
     if match is None or not any(match.groups()):
-        raise ConfigError(f"{path}: 'status': 'pending' must be a duration such as 90s, 5m or 1h30m")
+        raise ConfigError(f"{path}: {name} must be a duration such as 90s, 5m or 1h30m")
     hours, minutes, seconds = (int(g or 0) for g in match.groups())
     return timedelta(hours=hours, minutes=minutes, seconds=seconds)
 

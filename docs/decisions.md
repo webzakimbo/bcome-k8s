@@ -342,3 +342,12 @@ Decided on 4 December 2026, completing D36's plan for plugins (M5).
 - **No terminal, no prompts:** an agent's session refuses `ask` and `ctx.attach`, with hints saying what to do instead.
 - **`sensitive=True`** keeps a command off unless the project's `mcp: sensitive` is true.
 
+## D50. Don't wait for an environment that doesn't answer
+
+Decided on 4 December 2026, from testing the dev tag on the user's machine: `find` from `/` hung on an environment that couldn't be reached.
+
+- **Why it hung:** every kubectl or aws call has a 90-second process limit, and kubectl's own `--request-timeout` doesn't cover the `aws eks get-token` it runs for credentials, which is what stalls when an environment is unreachable or logged out. A command reading every environment waited for the slowest.
+- **A deadline per environment for commands that read several** (`status`, `find`, `tree`, `query`, `workon`): `environment_timeout` in `bcome-eks.yml`, 10 seconds by default. One that hasn't answered by then is skipped and named, with the fix (VPN, `bcome ENV login`), like an environment that fails; the rest of the answer is shown.
+- **What it was running is killed,** not left to finish in the background: `Kubectl` remembers its running processes so they can be cancelled, and nothing lingers to hold the shell or delay exit.
+- **Commands on one place keep the 90-second limit:** when you ask about one environment, a slow answer is still the answer you want.
+

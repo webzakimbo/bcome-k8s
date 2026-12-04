@@ -12,6 +12,7 @@ Dev tag `v0.4.0.dev1` carries everything below, for testing before 0.4.0. Instal
 
 **Added**
 
+- `environment_timeout` in `bcome-eks.yml` (default `10s`): commands that read several environments (`status`, `find`, `tree`, `query`, `workon`) skip one that hasn't answered by then, name it, and stop its calls, instead of waiting for it.
 - `@command(..., mcp=True)` serves a plugin command to agents as a tool (read-only commands only; `sensitive=True` keeps it behind `mcp: sensitive`).
 - `bcome mcp`: serves AI agents (Claude Code and other MCP clients) five read-only tools over stdio: `find`, `get`, `query`, `status`, `explain`. Only the environments listed under `mcp: environments` in `bcome-eks.yml` are served; Secret values, environment values, log lines and event messages are hidden unless `mcp: sensitive: true`. Needs the optional extra: `pipx inject bcome-eks "mcp==2.3.0"`. See the guide's Agents page.
 - `query PATTERN [FIELDS...]`: one row per object a `workon` pattern matches, across environments, with the fields asked for: `query '/*/shop/deploy/checkout' .spec.template.spec.containers[*].image` shows the image everywhere at once. Patterns (for `workon` too) now resolve in parallel.

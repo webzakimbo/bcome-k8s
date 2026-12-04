@@ -235,7 +235,8 @@ class Session:
 
     def resolve_selection(self) -> list[Node]:
         """The nodes the selection matches now. Places that can't be read are reported, and the rest returned."""
-        nodes, problems = resolve_many(self.root, self.selection, workers=WORKERS)
+        nodes, problems = resolve_many(self.root, self.selection, workers=WORKERS,
+                                       seconds=self.root.project.settings.environment_timeout.total_seconds())
         self.selection_count = len(nodes)
         for where, exc in problems:
             self.report(render.error(type(exc)(f"{where}: {exc.message}", hint=exc.hint)))

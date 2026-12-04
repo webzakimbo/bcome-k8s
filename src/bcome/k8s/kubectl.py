@@ -178,7 +178,7 @@ class Kubectl:
         self,
         settings: Settings,
         cluster: ClusterConfig,
-        run: RunFn = subprocess.run,
+        run: RunFn | None = None,
         call: CallFn = run_attached,
         popen: Callable[..., Any] = subprocess.Popen,
         pipe: PipeFn = run_piped,
@@ -187,7 +187,8 @@ class Kubectl:
     ) -> None:
         self.settings = settings
         self.cluster = cluster
-        self._run = run
+        self._run = run or self._run_tracked  # tests pass their own; by default calls can be cancelled
+        self._running: set[subprocess.Popen[str]] = set()
         self._call = call
         self._popen = popen
         self._pipe = pipe
@@ -195,6 +196,7 @@ class Kubectl:
         self.busy = busy  # wraps each call bcome waits on, with a label of what it is waiting for
         self._registered = False
         self._lock = threading.Lock()
+        self._lock_running = threading.Lock()
 
     @property
     def context(self) -> str:
@@ -307,6 +309,31 @@ class Kubectl:
                     argv += ["--profile", self.cluster.profile]
                 self._capture(argv, label="aws eks update-kubeconfig")
             self._registered = True
+
+    def _run_tracked(self, argv: list[str], *, capture_output: bool, text: bool, timeout: float,
+                     input: str | None = None) -> subprocess.CompletedProcess[str]:
+        """subprocess.run, but remembering the process so `cancel` can kill it."""
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE if input is not None else None,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        with self._lock_running:
+            self._running.add(proc)
+        try:
+            out, err = proc.communicate(input=input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise
+        finally:
+            with self._lock_running:
+                self._running.discard(proc)
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+    def cancel(self) -> None:
+        """Kill the calls this environment is waiting on: a command gave up on it (D50)."""
+        with self._lock_running:
+            running = list(self._running)
+        for proc in running:
+            proc.kill()
 
     def _capture(self, argv: list[str], check: bool = True, input: str | None = None, label: str = "") -> str:
         log.debug("$ %s", shlex.join(argv))

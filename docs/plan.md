@@ -67,6 +67,15 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 - [x] `bcome --help` lists `bcome mcp`, a guide page (`10-agents.md`), tests with `FakeBackend`, the SDK's in-memory client and the real command over stdio
 - [ ] Tried on dev with Claude Code through `.mcp.json` (the user's go-ahead first)
 
+## Feedback from testing the dev tag (4 December 2026)
+
+The user installed `v0.4.0.dev1` on the machine with the client project and tried it against dev.
+
+- [x] `find` hung on an unreachable environment: commands that read several environments now skip one after `environment_timeout` and kill its calls (D50)
+- [x] Install problems on that machine (Homebrew Python refused by uv; `pipx --force` ignoring `--python`): troubleshooting page and README
+- [ ] `explain` and `find` "not in the menu": `help` and Tab completion offer `find` everywhere and `explain` at objects and containers; waiting for which menu, and where
+- [ ] The rest of the checklist (status, query, tunnels, `bcome mcp` with Claude Code)
+
 ## M6. A spike of `ui` in a real iTerm2 (D38)
 
 - [ ] The optional extra `bcome-eks[ui]` with Textual pinned exactly; `ui` without it stops with an install hint

@@ -10,8 +10,8 @@ A console and CLI for browsing and operating AWS EKS clusters. You describe your
 ```sh
 pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@v0.3.1"   # a release (see CHANGELOG.md)
 pipx install "git+ssh://git@github.com/webzakimbo/bcome-k8s.git"           # or the latest main
-# or from a checkout:
-pipx install --force --python "$(uv python find --managed-python 3.12)" .
+# or from a checkout, with a Python uv manages (pipx uninstall bcome-eks first to change an install's Python):
+pipx install --python "$(uv python find --managed-python 3.12)" .
 ```
 
 The command is `bcome`. Python 3.12+, `kubectl` and AWS CLI v2 are required. See [Setup](src/bcome/guide/01-setup.md) for SSO, the VPN and project discovery, and [Troubleshooting](src/bcome/guide/09-troubleshooting.md) for install problems behind a VPN that blocks PyPI.

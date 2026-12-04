@@ -12,6 +12,7 @@ from fnmatch import fnmatchcase
 from typing import Literal
 
 from bcome.errors import BcomeError
+from bcome.parallel import too_slow, within
 from bcome.tree import Node
 
 Problem = tuple[str, BcomeError]  # (the path that could not be read, why)
@@ -45,11 +46,13 @@ def _segments(path: str) -> list[str]:
 WORKERS = 8  # places read at the same time when resolving patterns
 
 
-def resolve_many(root: Node, patterns: list[str], workers: int = 1) -> tuple[list[Node], list[Problem]]:
+def resolve_many(root: Node, patterns: list[str], workers: int = 1,
+                 seconds: float | None = None) -> tuple[list[Node], list[Problem]]:
     """Every node the patterns match, in pattern order and once each, and the places that couldn't be read.
 
     A cluster that can't be reached is a problem for that branch only; the other branches still resolve.
-    With `workers` > 1 the places of each segment are expanded in parallel (each may be a kubectl call).
+    With `workers` > 1 the places of each segment are expanded in parallel (each may be a kubectl call);
+    with `seconds`, a place that doesn't answer in time is a problem too, and its calls are cancelled (D50).
     """
     found: dict[str, Node] = {}
     problems: list[Problem] = []
@@ -64,7 +67,10 @@ def resolve_many(root: Node, patterns: list[str], workers: int = 1) -> tuple[lis
                     return ([child] if child is not None else []), None
                 except BcomeError as exc:
                     return [], (node.path, exc)
-            if workers > 1 and len(frontier) > 1:
+            if seconds is not None and workers > 1 and len(frontier) > 1:
+                done, _, late = within(frontier, expand, workers, seconds)
+                results = [done[n] if n in done else ([], (n.path, too_slow(n, seconds))) for n in frontier]
+            elif workers > 1 and len(frontier) > 1:
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     results = list(pool.map(expand, frontier))
             else:

@@ -431,3 +431,35 @@ class TestStreams:
         interrupted = "import os, signal; print('x', flush=True); os.kill(os.getpid(), signal.SIGINT)"
         assert run_streams([[sys.executable, "-c", f"import signal; signal.signal(signal.SIGINT, signal.SIG_DFL); "
                                                    f"{interrupted}"]], lambda index, line: None) == [0]
+
+
+class TestCancel:
+    """Commands that read many environments give up on one that doesn't answer, and kill what it was running."""
+
+    def test_cancel_kills_the_running_call(self, tmp_path: Path) -> None:
+        import threading
+        import time
+        kubectl = Kubectl(Settings(kubeconfig=tmp_path / "kubeconfig", kubectl_bin="sleep"), CLUSTER)
+        errors: list[Exception] = []
+
+        def slow() -> None:
+            try:
+                kubectl._capture(["sleep", "30"], label="slow")
+            except Exception as exc:  # noqa: BLE001 - recorded for the assertion
+                errors.append(exc)
+        thread = threading.Thread(target=slow)
+        started = time.monotonic()
+        thread.start()
+        time.sleep(0.3)
+        kubectl.cancel()
+        thread.join(5)
+        assert not thread.is_alive() and time.monotonic() - started < 5
+        assert errors and isinstance(errors[0], KubectlError)
+
+    def test_cancel_with_nothing_running(self, tmp_path: Path) -> None:
+        Kubectl(Settings(kubeconfig=tmp_path / "kubeconfig"), CLUSTER).cancel()
+
+    def test_output_and_input_still_pass_through(self, tmp_path: Path) -> None:
+        kubectl = Kubectl(Settings(kubeconfig=tmp_path / "kubeconfig"), CLUSTER)
+        assert kubectl._capture(["cat"], input="hello") == "hello"
+

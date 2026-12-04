@@ -31,6 +31,7 @@ status:
 | `helm_bin` | `helm` | Helm binary name or full path. Only needed for the `helm` command |
 | `default_region` | none | region for clusters in `networks.yml` that don't set `region` |
 | `request_timeout` | `15s` | kubectl `--request-timeout` for reads. Interactive commands (`logs -f`, `shell`, `tunnel`) have no timeout |
+| `environment_timeout` | `10s` | how long commands that read several environments at once (`status`, `find`, `tree`, `query`, `workon`) wait for each. One that hasn't answered by then (off the VPN, logged out) is skipped and named, and its calls are stopped, so the rest still answer. A duration: `30s`, `1m` |
 | `protected` | `[]` | cluster names (or `parent:child` keys) to treat as `protected: true`. Each must exist in `networks.yml` |
 | `app_labels` | `[app.kubernetes.io/name, app, k8s-app]` | label keys that group resources into apps, in order of preference. See [Navigation](05-navigation.md#apps) |
 | `status` | see below | what `status` counts as a problem. See [Status](#status) |

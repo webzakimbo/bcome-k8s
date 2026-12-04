@@ -309,3 +309,21 @@ class TestMcpSettings:
         with pytest.raises(ConfigError, match=message):
             load_settings(self.project(tmp_path, body) / "bcome" / "bcome-eks.yml")
 
+
+class TestEnvironmentTimeout:
+    def write(self, tmp_path: Path, text: str) -> Path:
+        path = tmp_path / "bcome-eks.yml"
+        path.write_text(text)
+        return path
+
+    def test_default(self, tmp_path: Path) -> None:
+        assert load_settings(self.write(tmp_path, "{}\n")).environment_timeout == timedelta(seconds=10)
+
+    def test_set(self, tmp_path: Path) -> None:
+        settings = load_settings(self.write(tmp_path, "environment_timeout: 30s\n"))
+        assert settings.environment_timeout == timedelta(seconds=30)
+
+    def test_invalid(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="'environment_timeout' must be a duration"):
+            load_settings(self.write(tmp_path, "environment_timeout: soon\n"))
+

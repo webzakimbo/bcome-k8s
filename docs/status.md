@@ -5,10 +5,10 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 992 pass, coverage 95.6% (gate: 85%).
-- **Version:** the last release is `0.3.1` (`v0.3.1`); the first was `v0.2.0`. Releases follow `docs/development.md#releasing`. Dev tag `v0.4.0.dev1` (4 December, on `m5-mcp`, pushed as a tag only) carries M1–M5 for testing on the user's other machine, where the client project is: `bcome mcp` against dev comes next there.
+- **Tests:** 1005 pass, coverage 95.6% (gate: 85%).
+- **Version:** the last release is `0.3.1` (`v0.3.1`); the first was `v0.2.0`. Releases follow `docs/development.md#releasing`. Dev tag `v0.4.0.dev1` (4 December, on `m5-mcp`, pushed as a tag only) carries M1–M5 for testing on the user's other machine, where the client project is. Testing is under way there: fixes from it are on branch `dev-feedback` (off `m5-mcp`), listed in plan.md.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
-- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on eight local branches, stacked, none pushed or merged:
+- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on nine local branches, stacked, none pushed or merged:
   1. `research/mcp` (off `main`): the MCP research and D36.
   2. `palette-base-tones` (off 1): Solarized's base tones in `PALETTE` (D37), with its test. The only code change.
   3. `research/full-screen-interface` (off 2): the full-screen interface research, D38–D42, and [plan.md](plan.md).
@@ -16,9 +16,10 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
   5. `m2-tunnels` (off 4): M2, tunnels held by bcome (D44).
   6. `m3-status` (off 5): M3, `status`, `explain` and `@check` (D45, D46).
   7. `m4-query` (off 6): M4, `find`, `get` and `query` (D47).
-  8. `m5-mcp` (off 7): M5, `bcome mcp` (D48, D49).
+  8. `m5-mcp` (off 7): M5, `bcome mcp` (D48, D49). Tagged `v0.4.0.dev1`.
+  9. `dev-feedback` (off 8): fixes from testing the dev tag (D50).
 
-  Work from branch 8, which contains the others. Merging into `main` needs the user's go-ahead.
+  Work from branch 9, which contains the others. Merging into `main` needs the user's go-ahead.
 
 ### Done
 

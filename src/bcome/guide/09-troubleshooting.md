@@ -22,8 +22,16 @@ Run any command with `bcome --debug` to see each kubectl and aws call, its exit 
 | `'logs' doesn't apply to …` | the command is for another kind of thing | `help` lists what works where you are |
 | `Not confirmed; nothing was changed.` | a protected-environment prompt got a different answer, or none (a script with nothing on standard input) | type the environment name exactly; a script confirms by sending it on standard input |
 | `! bcome/plugins/x.py: plugin failed to load: …` | the plugin raised an exception on import | fix the error shown; other plugins still load ([Plugins](08-plugins.md)) |
-| `Command name 'ls' is already registered` | a plugin used a built-in name | rename the plugin command |
+| `Command name 'ls' is already registered` | a plugin used a built-in name. Built-ins added in 0.4: `status`, `explain`, `find`, `get`, `query`, `tunnels` | rename the plugin command |
+| `Couldn't read /prod: prod didn't answer within 10s, so it was skipped` | a command reading several environments gave up on one: off the VPN, logged out, or the cluster is down. The others are still shown | connect, or `bcome prod login`; `environment_timeout` in [settings](04-settings.md) sets the wait |
 | `Tunnel to service/x failed` → kubectl's message | the service or port doesn't exist, or no pod is running | check with `ls`, or pass `PORTS` explicitly |
+
+## Installing
+
+| You see | Cause | Fix |
+|---|---|---|
+| `Broken Python installation, platform.mac_ver() returned an empty value` | pipx creates the environment with uv, which refuses some Homebrew Python builds | install with a Python uv manages: `uv python install 3.12`, then `pipx install --python "$(uv python find --managed-python 3.12)" "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"` |
+| `--python is ignored when --force is passed` → `A virtual environment already exists` | pipx won't change an existing install's Python with `--force` | `pipx uninstall bcome-eks`, then the install above without `--force`. Your project and settings are untouched |
 
 ## Another tool stops working after you edit the project
 
@@ -34,6 +42,7 @@ A tool that shares the project may reject keys it doesn't know. If it fails with
 - The first call to each cluster runs `aws eks update-kubeconfig`; after that, each kubectl call spends roughly half a second to a second getting a token from `aws eks get-token`. Every resource in a namespace is loaded in one call and cached, so moving around a namespace you've opened is instant.
 - Tab completion may load a cluster's namespaces or a namespace's resources the first time; after that it uses the cache.
 - `reload` is only needed when you want fresh data.
+- Commands that read several environments wait at most `environment_timeout` (10 seconds) for each, then skip it; see [settings](04-settings.md).
 
 ## Reset
 

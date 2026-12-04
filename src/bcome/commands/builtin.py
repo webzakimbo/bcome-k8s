@@ -5,7 +5,7 @@ import binascii
 import json
 import re
 import shlex
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 import yaml
 from rich.console import Group, RenderableType
@@ -16,6 +16,7 @@ from bcome.config import ClusterConfig
 from bcome.errors import Aborted, BcomeError, KubectlError, NotFoundError, UsageError
 from bcome.fields import BCOME_FIELDS, Subject, compile_fields, value
 from bcome.findings import findings_for, rank
+from bcome.parallel import too_slow, within
 from bcome.k8s.model import (
     Container,
     Finding,
@@ -462,7 +463,6 @@ def _tree_children(node: Node, view: str | None = None) -> list[Node]:
 
 def _prefetch(session: Session, node: Node, depth: int) -> dict[str, BcomeError]:
     """Load, in parallel, every cluster's namespaces and every namespace the tree will draw. Returns failures."""
-    from concurrent.futures import ThreadPoolExecutor
     failures: dict[str, BcomeError] = {}
 
     def clusters_within(start: Node, left: int) -> list[tuple[ClusterNode, int]]:
@@ -475,17 +475,18 @@ def _prefetch(session: Session, node: Node, depth: int) -> dict[str, BcomeError]
                     for found in clusters_within(child, left if isinstance(child, CollectionNode) else left - 1)]
         return []
 
-    def load(target: Node, work: Callable[[], object]) -> None:
-        try:
-            work()
-        except BcomeError as exc:
-            failures[target.path] = exc
+    seconds = session.root.project.settings.environment_timeout.total_seconds()
+
+    def load(places: Sequence[Node], work: Callable[[Any], object]) -> None:
+        """In parallel; one that fails is noted, one that doesn't answer in time is skipped (D50)."""
+        _, errors, late = within(places, work, TREE_WORKERS, seconds)
+        failures.update({place.path: exc for place, exc in errors.items()})
+        failures.update({place.path: too_slow(place, seconds) for place in late})
 
     clusters = clusters_within(node, depth)
     namespaces: list[NamespaceNode] = []
     with _busy(session, f"loading {len(clusters)} environment{'s' if len(clusters) != 1 else ''}"):
-        with ThreadPoolExecutor(max_workers=TREE_WORKERS) as pool:
-            list(pool.map(lambda pair: load(pair[0], pair[0].children), clusters))
+        load([cluster for cluster, _ in clusters], lambda cluster: cluster.children())
     for cluster, left in clusters:
         if cluster.path not in failures and left > 1:
             namespaces += [ns for ns in cluster.children() if isinstance(ns, NamespaceNode)]
@@ -493,8 +494,7 @@ def _prefetch(session: Session, node: Node, depth: int) -> dict[str, BcomeError]
         namespaces = [node]
     if len(namespaces) > 1:
         with _busy(session, f"loading {len(namespaces)} namespaces"):
-            with ThreadPoolExecutor(max_workers=TREE_WORKERS) as pool:
-                list(pool.map(lambda ns: load(ns, ns.store.present), namespaces))
+            load(namespaces, lambda ns: ns.store.present())
     return failures
 
 
@@ -776,7 +776,8 @@ def _query_data(session: Session, pattern: str, field_texts: list[str], redact: 
     """One row per object (or container) a pattern matches, with the fields asked for (status by default)."""
     fields = compile_fields(field_texts or ["status"])
     wanted = absolute(session.cwd.path, pattern)
-    nodes, problems = resolve_many(session.root, [wanted], workers=TREE_WORKERS)
+    nodes, problems = resolve_many(session.root, [wanted], workers=TREE_WORKERS,
+                                   seconds=session.root.project.settings.environment_timeout.total_seconds())
     unreadable = dict(problems)
     now = session.now()
     rows = []
@@ -1691,7 +1692,8 @@ def cmd_workon(session: Session, node: Node, args: dict[str, Any]) -> None:
         session.selection = [p for p in session.selection if p not in patterns]
     elif patterns:
         for pattern in patterns:
-            found, problems = resolve_many(session.root, [pattern], workers=TREE_WORKERS)
+            found, problems = resolve_many(session.root, [pattern], workers=TREE_WORKERS,
+                                           seconds=session.root.project.settings.environment_timeout.total_seconds())
             if not found:
                 if problems:
                     raise problems[0][1]
@@ -1711,7 +1713,8 @@ def _show_selection(session: Session) -> None:
     rows: list[list[str | Text]] = []
     total: dict[str, Node] = {}
     for pattern in session.selection:
-        nodes, problems = resolve_many(session.root, [pattern], workers=TREE_WORKERS)
+        nodes, problems = resolve_many(session.root, [pattern], workers=TREE_WORKERS,
+                                       seconds=session.root.project.settings.environment_timeout.total_seconds())
         for where, exc in problems:
             session.report(render.error(type(exc)(f"{where}: {exc.message}", hint=exc.hint)))
         if not nodes:
