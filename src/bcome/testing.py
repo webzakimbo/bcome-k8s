@@ -136,7 +136,7 @@ class FakeBackend:
         return self.exit_code, self.pipe_exit_code if pipeline else 0
 
     def stream(self, arg_lists: list[list[str]], on_line: Callable[[int, str], None],
-               namespace: str | None = None) -> list[int]:
+               namespace: str | None = None, stop: Any = None) -> list[int]:
         """Several kubectl commands at once (logs of many pods): records them, and plays back
         `stream_lines`, keyed by each command's target, e.g. {"pod/catalog-api-1": ["ready"]}."""
         self.stream_calls.append(([list(args) for args in arg_lists], namespace))

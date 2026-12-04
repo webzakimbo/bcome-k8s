@@ -22,7 +22,7 @@ CallFn = Callable[[list[str]], int]
 PipeFn = Callable[[list[str], str], tuple[int, int]]
 BusyFn = Callable[[str], AbstractContextManager[object]]
 LineFn = Callable[[int, str], None]
-StreamsFn = Callable[[list[list[str]], LineFn], list[int]]
+StreamsFn = Callable[..., list[int]]  # (argvs, on_line, stop=None) -> exit codes
 
 
 def quiet(label: str) -> AbstractContextManager[object]:
@@ -131,11 +131,12 @@ def run_piped(argv: list[str], pipeline: str) -> tuple[int, int]:
     return source_code, sink_code
 
 
-def run_streams(argvs: list[list[str]], on_line: LineFn) -> list[int]:
+def run_streams(argvs: list[list[str]], on_line: LineFn, stop: threading.Event | None = None) -> list[int]:
     """Run several commands at once and hand every line they print to on_line(index, line).
 
-    Lines arrive one at a time, never interleaved. Ctrl-C stops the commands, not bcome, and a command
-    stopped that way counts as having ended normally. Returns the exit codes in order.
+    Lines arrive one at a time, never interleaved. Ctrl-C stops the commands, not bcome, and so does
+    setting `stop` (`ui`'s logs pane, D56); a command stopped either way counts as having ended normally.
+    Returns the exit codes in order.
     """
     def child_signals() -> None:
         signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -161,9 +162,18 @@ def run_streams(argvs: list[list[str]], on_line: LineFn) -> list[int]:
             thread = threading.Thread(target=pump, args=(index, process), daemon=True)
             thread.start()
             threads.append(thread)
+        stopped = False
         for thread in threads:
-            thread.join()
+            while thread.is_alive():
+                if stop is not None and stop.is_set() and not stopped:
+                    stopped = True
+                    for process in processes:
+                        if process.poll() is None:
+                            process.terminate()
+                thread.join(0.1)
         codes = [process.wait() for process in processes]
+        if stopped:
+            codes = [0 if code == -signal.SIGTERM else code for code in codes]
     finally:
         for process in processes:
             if process.poll() is None:
@@ -246,7 +256,8 @@ class Kubectl:
         log.debug("$ %s | %s", shlex.join(argv), pipeline)
         return self._pipe(argv, pipeline)
 
-    def stream(self, arg_lists: list[list[str]], on_line: LineFn, namespace: str | None = None) -> list[int]:
+    def stream(self, arg_lists: list[list[str]], on_line: LineFn, namespace: str | None = None,
+               stop: threading.Event | None = None) -> list[int]:
         """Run one kubectl for each argument list, all at once (logs of several pods).
 
         Every output line goes to on_line(index, line). Returns the exit codes in order.
@@ -255,7 +266,7 @@ class Kubectl:
         argvs = [self.argv(args, namespace=namespace, timeout=False) for args in arg_lists]
         for argv in argvs:
             log.debug("$ %s &", shlex.join(argv))
-        return self._streams(argvs, on_line)
+        return self._streams(argvs, on_line, stop=stop)
 
     def helm(self, args: list[str], namespace: str | None = None, pipeline: str | None = None) -> tuple[int, int]:
         """Run helm on the terminal against this cluster, through the same kubeconfig and context as kubectl.

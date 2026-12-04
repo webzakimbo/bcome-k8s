@@ -12,6 +12,7 @@ Dev tags carry everything below, for testing (this line of work is not released,
 
 **Added**
 
+- `ui`: `logs` follows in a pane of its own that keeps going while you move and run other commands; `p` pauses and counts new lines, `x` stops and closes. `ctrl+c` stops a command streaming into the output pane.
 - `ui`: `?` lists the keys.
 - `ui` stays fresh: it reads what is below again every 15 seconds (`ui: refresh` in `bcome-eks.yml`) or on `r`, shows how many things are broken or degraded and how old the reading is, keeps the last rows marked stale when a refresh fails, and moves up when the place has gone. Click a part of the path to go there.
 - `ui` runs commands: click one in the bar or type `:` and a command line; output goes to a pane beside the page (`o` hides it), questions such as a protected environment's name open as a dialog, and commands that need the terminal (`shell`, `exec`, `k`, `helm`, `logs -f`, `login`) step aside and come back on `enter`.

@@ -5,6 +5,7 @@ import binascii
 import json
 import re
 import shlex
+from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 
 import yaml
@@ -1305,11 +1306,40 @@ def _log_sources(node: Node) -> list[tuple[Resource, str | None]]:
     return [(pod, None) for pod in sorted(pods, key=lambda p: p.name)]
 
 
+@dataclass(frozen=True)
+class LogPlan:
+    """What `logs` streams: one kubectl for each pod, batched by cluster, and the label each pod's lines get."""
+
+    groups: list[tuple[Node, list[list[str]], str | None]]  # as Session.run_streams takes them
+    labels: list[str]
+
+    @property
+    def pods(self) -> int:
+        return len(self.labels)
+
+    def line(self, index: int, raw: str) -> Text:
+        """One line as it is shown: the pod in its own colour, the container if kubectl named it, the text."""
+        prefixed = _KUBECTL_PREFIX.match(raw)
+        container, text = (prefixed.group(1), prefixed.group(2)) if prefixed else ("", raw)
+        width = max(len(label) for label in self.labels)
+        return render.stream_line(index, self.labels[index].ljust(width), container, text)
+
+
 def _logs_of_pods(session: Session, targets: list[Node], args: dict[str, Any], follow: bool) -> None:
     """`logs` of several pods at once: a namespace, an app, a pod list, or a selection across environments.
 
     One kubectl for each pod, batched by cluster; every line is shown with the pod it came from.
     """
+    plan = log_plan(targets, args, follow)
+    failed = [code for code in session.run_streams(plan.groups, lambda i, raw: session.out_line(plan.line(i, raw)))
+              if code != 0]
+    if failed:
+        session.last_exit = failed[0]
+        session.report(render.warning(f"logs failed for {len(failed)} of {plan.pods} pods"))
+
+
+def log_plan(targets: list[Node], args: dict[str, Any], follow: bool, single_tail: bool = False) -> LogPlan:
+    """The streams `logs` runs for these targets. With `single_tail`, one pod gets a single pod's history."""
     entries: list[tuple[Node, Resource, str | None]] = []
     seen: set[tuple[str, str, str | None]] = set()
     for target in targets:
@@ -1328,7 +1358,8 @@ def _logs_of_pods(session: Session, targets: list[Node], args: dict[str, Any], f
     clusters = list(dict.fromkeys(_cluster_path(t) for t, _, _ in entries))
     entries.sort(key=lambda entry: clusters.index(_cluster_path(entry[0])))  # batched by cluster, order kept
     namespaces = {_namespace_path(t) for t, _, _ in entries}
-    tail = str(args["tail"] if args["tail"] is not None else SHARED_TAIL)
+    default_tail = SINGLE_TAIL if single_tail and len(entries) == 1 else SHARED_TAIL
+    tail = str(args["tail"] if args["tail"] is not None else default_tail)
     labels: list[str] = []
     groups: list[tuple[Node, list[list[str]], str | None]] = []
     for cluster in clusters:
@@ -1356,17 +1387,7 @@ def _logs_of_pods(session: Session, targets: list[Node], args: dict[str, Any], f
                 label = f"{cluster.lstrip('/')}/{label}"
             labels.append(label)
         groups.append((members[0][0], arg_lists, shared))
-    width = max(len(label) for label in labels)
-
-    def show(index: int, line: str) -> None:
-        prefixed = _KUBECTL_PREFIX.match(line)
-        container, text = (prefixed.group(1), prefixed.group(2)) if prefixed else ("", line)
-        session.out_line(render.stream_line(index, labels[index].ljust(width), container, text))
-
-    failed = [code for code in session.run_streams(groups, show) if code != 0]
-    if failed:
-        session.last_exit = failed[0]
-        session.report(render.warning(f"logs failed for {len(failed)} of {len(entries)} pods"))
+    return LogPlan(groups, labels)
 
 
 def _cluster_path(node: Node) -> str:
@@ -1885,7 +1906,7 @@ def build_table() -> CommandTable:
             Param("previous", "Logs of the previous (crashed) container", flag=True, short="-p"),
             Param("max_pods", "Most pods to show at once on a namespace, an app or a pod list", type=int, default=20),
         ), applies=loggable, where="a pod, container, workload or job; or a namespace, app, pod list or view",
-            many="together", terminal=lambda args: bool(args.get("follow"))),
+            many="together"),
         Command("shell", "Open a shell in a container", "Interact", cmd_shell, (
             PATH, CONTAINER, Param("command", "Shell to run", default="/bin/sh"),
         ), applies=shellable, where="a pod, container or workload", many="one", terminal=True),

@@ -399,3 +399,12 @@ Decided on 4 December 2026, building M7.
 - **The path is a breadcrumb:** each part is clickable, the mouse equivalent of `esc` repeated.
 - **Not yet:** a sparkline of the place's history needs history bcome doesn't keep; it moves to Later.
 
+## D56. Logs follow in a pane of their own; streams can be stopped
+
+Decided on 4 December 2026, building M7.
+
+- **Its own pane, beside everything else:** `logs` in `ui` opens a logs pane that keeps following while you move and run other commands, the case the user described of debugging one thing while doing another. It doesn't go through the shared session's console (which a running command points at the output pane); `ui/runner.follow_logs` builds the same streams as the shell's `logs` (`builtin.log_plan`, shared by both) and renders lines itself, so the two never interleave. One logs pane at a time: a new `logs` replaces it.
+- **Pause, not scroll-lock:** `p` holds new lines and counts them (`↓ N new`), `p` again shows them. Holding is bounded (20,000 lines), as is the pane (5,000).
+- **Stopping is an event, not a signal:** `run_streams` takes a `threading.Event`; setting it terminates the streams, which count as having ended normally, as Ctrl-C does in the shell. The event goes through `Kubectl.stream` and `Session.run_streams`, and `Session.stop` carries it for a command run into the output pane, so `ctrl+c` there stops what it streams. Calls that don't stream (a `kubectl get`) are not stopped this way.
+- **`logs -f` no longer steps aside:** following is the logs pane's job; `--no-follow` goes to the output pane.
+

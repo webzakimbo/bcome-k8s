@@ -7,6 +7,8 @@ from typing import Any, Awaitable, Callable
 
 import pytest
 
+from rich.text import Text
+
 from bcome.errors import KubectlError
 from tests.fakes import cluster_backend
 from tests.test_session import Harness
@@ -347,7 +349,43 @@ async def _refresh(app: NodePage, pilot: Any) -> bool:
     return len(app.session.root.child("prod").backend.calls) > calls
 
 
-EFFECTS = {"r": _refresh, "↑ ↓": _move, "enter": _enter, "esc": _esc, "-": _back, ":": _colon, "o": _output, "t": _theme,
+async def _pause_logs(app: NodePage, pilot: Any) -> bool:
+    blocking_stream_for(app)
+    app.run_line("logs")
+    await until(pilot, lambda: "following" in text_of(app, "#logs-title"))
+    await pilot.press("p")
+    return "paused" in text_of(app, "#logs-title")
+
+
+async def _close_logs(app: NodePage, pilot: Any) -> bool:
+    stops = blocking_stream_for(app)
+    app.run_line("logs")
+    await until(pilot, lambda: "following" in text_of(app, "#logs-title"))
+    await pilot.press("x")
+    await until(pilot, lambda: stops[0].is_set())
+    return stops[0].is_set() and not app.query_one("#logs-pane").has_class("shown")
+
+
+async def _stop(app: NodePage, pilot: Any) -> bool:
+    import threading
+    app.running, app._stop_command = "status", threading.Event()
+    await pilot.press("ctrl+c")
+    return app._stop_command.is_set()
+
+
+def blocking_stream_for(app: NodePage) -> list[Any]:
+    backend = app.session.root.child("prod").backend
+    stops: list[Any] = []
+
+    def stream(arg_lists: Any, on_line: Any, namespace: Any = None, stop: Any = None) -> list[int]:
+        stops.append(stop)
+        stop.wait(10)
+        return [0] * len(arg_lists)
+    backend.stream = stream
+    return stops
+
+
+EFFECTS = {"p": _pause_logs, "x": _close_logs, "ctrl+c": _stop, "r": _refresh, "↑ ↓": _move, "enter": _enter, "esc": _esc, "-": _back, ":": _colon, "o": _output, "t": _theme,
            "?": _keys, "q": _leave}
 
 
@@ -444,3 +482,136 @@ class TestHeader:
             return [app.focused is app.query_one("#line"), app.query_one("#line").value]
         (focused, value), _, _ = drive(h, "/prod/shop/po", steps)
         assert focused and value == "s"
+
+
+def logs_text(app: NodePage) -> str:
+    from textual.widgets import RichLog
+    return "\n".join(strip.text for strip in app.query_one("#logs", RichLog).lines)
+
+
+def blocking_stream(h: Harness, lines: list[str]) -> list[Any]:
+    """A stream that prints its lines, then follows until it is stopped, as `kubectl logs -f` does."""
+    stops: list[Any] = []
+
+    def stream(arg_lists: Any, on_line: Any, namespace: Any = None, stop: Any = None) -> list[int]:
+        stops.append(stop)
+        for line in lines:
+            on_line(0, line)
+        stop.wait(10)
+        return [0] * len(arg_lists)
+    h.backend.stream = stream  # type: ignore[method-assign]
+    return stops
+
+
+async def until(pilot: Any, condition: Callable[[], bool]) -> None:
+    for _ in range(60):
+        if condition():
+            break
+        await pilot.pause(0.05)
+    await pilot.pause(0.1)
+
+
+class TestLogsPane:
+    """`logs` in `ui` follows in a pane of its own, beside everything else (D56)."""
+
+    def test_logs_follow_in_their_own_pane(self, h: Harness) -> None:
+        h.backend.stream_lines["pod/checkout-abc"] = ["started", "ready"]
+
+        async def steps(app: NodePage, pilot: Any) -> list[str]:
+            app.run_line("logs")
+            await until(pilot, lambda: "ended" in text_of(app, "#logs-title"))
+            return [logs_text(app), text_of(app, "#logs-title")]
+        (text, title), _, _ = drive(h, "/prod/shop/po/checkout-abc", steps)
+        assert "checkout-abc" in text and "ready" in text
+        assert "/prod/shop/po/checkout-abc" in title and "1 pod" in title
+
+    def test_they_keep_following_while_you_move_and_run_commands(self, h: Harness) -> None:
+        stops = blocking_stream(h, ["one"])
+
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.run_line("logs")
+            await until(pilot, lambda: "one" in logs_text(app))
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            app.run_line("describe")
+            await settle(pilot, app)
+            following = "following" in text_of(app, "#logs-title")
+            await pilot.press("x")
+            await until(pilot, lambda: stops[0].is_set())
+            return [following, app.place.path, stops[0].is_set(), app.query_one("#logs-pane").has_class("shown"),
+                    output_of(app)]
+        (following, place, stopped, shown, output), _, _ = drive(h, "/prod/shop/po/checkout-abc", steps)
+        assert following and place == "/prod/shop/po" and stopped and not shown and "❯ describe" in output
+
+    def test_p_pauses_and_counts_what_arrives(self, h: Harness) -> None:
+        blocking_stream(h, ["one"])
+
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.run_line("logs")
+            await until(pilot, lambda: "one" in logs_text(app))
+            await pilot.press("p")
+            app._log_line(app._log_stop, Text("two"))
+            app._log_line(app._log_stop, Text("three"))
+            await pilot.pause(0.1)
+            paused = [text_of(app, "#logs-title"), logs_text(app)]
+            await pilot.press("p")
+            await pilot.pause(0.1)
+            return [*paused, logs_text(app), text_of(app, "#logs-title")]
+        (title, held, after, resumed), _, _ = drive(h, "/prod/shop/po/checkout-abc", steps)
+        assert "paused" in title and "↓ 2 new" in title and "two" not in held
+        assert after.endswith("three") and "following" in resumed
+
+    def test_new_logs_replace_the_old(self, h: Harness) -> None:
+        stops = blocking_stream(h, ["one"])
+
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.run_line("logs")
+            await until(pilot, lambda: len(stops) == 1)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            app.run_line("cd checkout-def")
+            await settle(pilot, app)
+            app.run_line("logs")
+            await until(pilot, lambda: len(stops) == 2)
+            return [stops[0].is_set(), stops[1].is_set(), text_of(app, "#logs-title")]
+        (first, second, title), _, _ = drive(h, "/prod/shop/po/checkout-abc", steps)
+        assert first and not second and "checkout-def" in title
+
+    def test_leaving_stops_them(self, h: Harness) -> None:
+        stops = blocking_stream(h, ["one"])
+
+        async def steps(app: NodePage, pilot: Any) -> None:
+            app.run_line("logs")
+            await until(pilot, lambda: len(stops) == 1)
+            await pilot.press("q")
+        drive(h, "/prod/shop/po/checkout-abc", steps)
+        assert stops[0].is_set()
+
+    def test_where_there_is_nothing_to_follow_it_says_so(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("logs")
+            await until(pilot, lambda: "✗" in text_of(app, "#logs-title"))
+            return text_of(app, "#logs-title")
+        title, _, _ = drive(h, "/prod/kong", steps)
+        assert "No running pods" in title
+
+    def test_ctrl_c_stops_a_command_streaming_into_the_output(self, h: Harness,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+        from bcome.ui import fullscreen
+
+        def run_captured(session: Any, place: Any, line: str, write: Any, ask: Any, width: int,
+                         stop: Any = None) -> Any:
+            write("streaming")
+            stop.wait(10)
+            return fullscreen.Outcome(place, 0)
+        monkeypatch.setattr(fullscreen, "run_captured", run_captured)
+
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.run_line("k get pods -w")  # any command; this one is captured by the stand-in
+            await until(pilot, lambda: "streaming" in output_of(app))
+            await pilot.press("ctrl+c")
+            await settle(pilot, app)
+            return [app.running, output_of(app)]
+        monkeypatch.setattr(fullscreen, "surface_for", lambda session, place, line: "output")
+        (running, text), _, _ = drive(h, "/prod/shop", steps)
+        assert running is None and "stopped" in text

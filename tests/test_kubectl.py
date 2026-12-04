@@ -399,7 +399,7 @@ class TestStreams:
     def test_stream_runs_one_kubectl_for_each_argument_list(self, tmp_path: Path) -> None:
         seen: list[list[list[str]]] = []
 
-        def streams(argvs: list[list[str]], on_line: Any) -> list[int]:
+        def streams(argvs: list[list[str]], on_line: Any, stop: Any = None) -> list[int]:
             seen.append(argvs)
             on_line(1, "hello")
             return [0, 3]
@@ -431,6 +431,36 @@ class TestStreams:
         interrupted = "import os, signal; print('x', flush=True); os.kill(os.getpid(), signal.SIGINT)"
         assert run_streams([[sys.executable, "-c", f"import signal; signal.signal(signal.SIGINT, signal.SIG_DFL); "
                                                    f"{interrupted}"]], lambda index, line: None) == [0]
+
+
+    def test_a_stop_event_ends_the_streams_and_is_not_a_failure(self) -> None:
+        import sys
+        import threading
+        import time
+
+        from bcome.k8s.kubectl import run_streams
+        stop = threading.Event()
+        lines: list[str] = []
+
+        def on_line(index: int, line: str) -> None:
+            lines.append(line)
+            stop.set()  # `x` in ui's logs pane
+        started = time.monotonic()
+        codes = run_streams([[sys.executable, "-c", "import time; print('first', flush=True); time.sleep(30)"]],
+                            on_line, stop=stop)
+        assert codes == [0] and lines == ["first"] and time.monotonic() - started < 10
+
+    def test_stream_passes_the_stop_event_on(self, tmp_path: Path) -> None:
+        import threading
+        seen: list[Any] = []
+
+        def streams(argvs: list[list[str]], on_line: Any, stop: Any = None) -> list[int]:
+            seen.append(stop)
+            return [0]
+        kubectl = make(FakeRun((0, CONTEXT, "")), tmp_path, streams=streams)
+        event = threading.Event()
+        kubectl.stream([["logs", "pod/a", "-f"]], lambda i, l: None, stop=event)
+        assert seen == [event]
 
 
 class TestCancel:

@@ -62,6 +62,7 @@ class Session:
         self.holds_tunnels = False  # True in the shell: `tunnel` runs in the background instead of the foreground
         self.agent = False  # True when an agent drives it through `bcome mcp`: no terminal, no prompts (D48)
         self.captured = False  # True while `ui` runs a command into a pane: kubectl's output comes back as lines (D54)
+        self.stop: threading.Event | None = None  # set by `ui` to stop what the running command streams (D56)
 
     def close(self) -> None:
         """Stop what this session holds, saying so. Called when the shell or the CLI ends."""
@@ -361,7 +362,7 @@ class Session:
             return False
 
     def run_streams(self, groups: list[tuple[Node, list[list[str]], str | None]],
-                    on_line: Callable[[int, str], None]) -> list[int]:
+                    on_line: Callable[[int, str], None], stop: threading.Event | None = None) -> list[int]:
         """Run several kubectl commands at once, in one or more clusters, and return their exit codes.
 
         Each group is (a node in the cluster, its argument lists, the namespace they share or None when each
@@ -383,7 +384,7 @@ class Session:
                 with lock:
                     on_line(base + i, text)
             try:
-                result = cluster.backend.stream(arg_lists, line, namespace=namespace)
+                result = cluster.backend.stream(arg_lists, line, namespace=namespace, stop=stop or self.stop)
             except BcomeError as exc:
                 errors.append(exc)
                 result = [1] * len(arg_lists)
@@ -422,7 +423,8 @@ class Session:
         if self.captured:
             if tool != "kubectl" or pipeline is not None:
                 raise UsageError("This needs the terminal", hint="Run it in the bcome shell.")
-            code = cluster.backend.stream([argv], lambda i, text: self.out_raw(text), namespace=scope)[0]
+            code = cluster.backend.stream([argv], lambda i, text: self.out_raw(text), namespace=scope,
+                                          stop=self.stop)[0]
             self.last_exit = code
             if code != 0:
                 self.report(render.warning(f"{tool} exited with status {code}"))

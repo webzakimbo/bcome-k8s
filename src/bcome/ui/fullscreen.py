@@ -7,6 +7,7 @@ that apply there in a bar. Loading what is below runs in a worker thread, so the
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from datetime import datetime, timezone
 from functools import partial
@@ -26,11 +27,14 @@ from bcome.errors import BcomeError
 from bcome.k8s.model import Health, Status
 from bcome.tree import Node
 from bcome.ui.page import KEYS, Row, commands_at, facts_of, needs_words, problems, rows_of
-from bcome.ui.runner import Outcome, needs_terminal, run_captured, run_in_terminal
+from bcome.ui.runner import Outcome, follow_logs, run_captured, run_in_terminal, surface_for
 from bcome.ui.theme import PALETTE, UI_ROLES, terminal_background, ui_theme
 
 GLYPH = {Health.OK: "✓", Health.WARN: "!", Health.BAD: "✗", Health.NEUTRAL: "·"}
 ACCENT = {Health.OK: PALETTE["green"], Health.WARN: PALETTE["yellow"], Health.BAD: PALETTE["red"]}
+
+LOG_LINES = 5000  # the logs pane keeps this many lines
+LOG_HELD = 20000  # and holds at most this many while paused
 
 CSS = """
 Screen { color: $body; }
@@ -43,8 +47,14 @@ DataTable:focus { background-tint: $page 0%; }
 DataTable > .datatable--header { background: $page; color: $muted; text-style: bold; }
 #middle { height: 1fr; }
 #left { width: 1fr; }
-#output { width: 55%; display: none; background: $raised; margin: 1 1 0 0; padding: 0 1; scrollbar-size-vertical: 1; }
+#side { width: 55%; display: none; margin: 1 1 0 0; }
+#side.shown { display: block; }
+#output { height: 1fr; display: none; background: $raised; padding: 0 1; scrollbar-size-vertical: 1; }
 #output.shown { display: block; }
+#logs-pane { height: 1fr; display: none; margin-top: 1; }
+#logs-pane.shown { display: block; }
+#logs-title { height: 1; background: $raised; padding: 0 1; }
+#logs { height: 1fr; background: $page; padding: 0 1; scrollbar-size-vertical: 1; }
 #commands { height: auto; background: $raised; padding: 0 2; margin: 1 1 0 1; }
 #line { display: none; margin: 1 1 0 1; border: tall $border; background: $page; }
 #line.shown { display: block; }
@@ -141,6 +151,13 @@ class NodePage(App[Node]):
         self._rows: list[Row] = []
         self._error: BcomeError | None = None  # why what is below couldn't be read at all
         self.running: str | None = None  # the command line running into the output pane
+        self._stop_command = threading.Event()  # ctrl+c: stop what the running command streams
+        self._log_stop: threading.Event | None = None  # the logs being followed; set to stop them
+        self._log_line_text = ""  # the logs command line
+        self._log_where = ""  # the place they follow
+        self._log_pods = 0
+        self._log_state = ""  # following, paused, ended, stopped, or an error
+        self._log_held: list[Text] = []  # what arrived while paused
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
         return dict(UI_ROLES["dark"])  # the stylesheet is read before a theme is chosen
@@ -155,7 +172,12 @@ class NodePage(App[Node]):
             with Vertical(id="left"):
                 yield Static(id="below-title")
                 yield DataTable(id="table", cursor_type="row", show_row_labels=False)
-            yield RichLog(id="output", wrap=False, markup=False, highlight=False, auto_scroll=True)
+            with Vertical(id="side"):
+                yield RichLog(id="output", wrap=False, markup=False, highlight=False, auto_scroll=True)
+                with Vertical(id="logs-pane"):
+                    yield Static(id="logs-title")
+                    yield RichLog(id="logs", wrap=False, markup=False, highlight=False, auto_scroll=True,
+                                  max_lines=LOG_LINES)
         yield Static(id="commands")
         yield CommandLine(id="line")
         yield Static(id="keys")
@@ -349,32 +371,152 @@ class NodePage(App[Node]):
 
     def action_output(self) -> None:
         self.query_one("#output").toggle_class("shown")
+        self._side()
+
+    def _side(self) -> None:
+        """The column beside the list is there while one of its panes is."""
+        shown = self.query_one("#output").has_class("shown") or self.query_one("#logs-pane").has_class("shown")
+        self.query_one("#side").set_class(shown, "shown")
+
+    def action_stop(self) -> None:
+        if self.running is not None:
+            self._stop_command.set()
+
+    # ── the logs pane (D56) ──
+    def open_logs(self, line: str) -> None:
+        """Follow `logs` at this place in the logs pane, replacing what it followed before."""
+        if self._log_stop is not None:
+            self._log_stop.set()
+        stop = self._log_stop = threading.Event()
+        self._log_line_text, self._log_where, self._log_pods = line, self.place.path, 0
+        self._log_state, self._log_held = "starting", []
+        pane = self.query_one("#logs-pane")
+        pane.add_class("shown")
+        self._side()
+        self.query_one("#logs", RichLog).clear()
+        self._draw_logs_title()
+        width = max(40, (self.size.width * 55) // 100 - 4)
+        self.run_worker(partial(self._follow, line, self.place, stop, width), thread=True, group="logs")
+
+    def _follow(self, line: str, place: Node, stop: threading.Event, width: int) -> None:
+        """In a worker thread, until the streams end or `stop` is set."""
+        def call(*args: Any) -> None:
+            try:
+                self.call_from_thread(*args)
+            except RuntimeError:  # the page has closed
+                stop.set()
+        try:
+            follow_logs(self.session, place, line, lambda i, ansi: call(self._log_line, stop, Text.from_ansi(ansi)),
+                        stop, width, started=lambda pods: call(self._log_started, stop, pods))
+            call(self._log_ended, stop, None)
+        except BcomeError as exc:
+            call(self._log_ended, stop, exc)
+
+    def _log_started(self, stop: threading.Event, pods: int) -> None:
+        if stop is self._log_stop:
+            self._log_pods, self._log_state = pods, "following"
+            self._draw_logs_title()
+
+    def _log_line(self, stop: threading.Event | None, text: Text) -> None:
+        if stop is not self._log_stop:
+            return  # from logs already replaced
+        if self._log_state == "paused":
+            self._log_held.append(text)
+            del self._log_held[:-LOG_HELD]
+            self._draw_logs_title()
+            return
+        self.query_one("#logs", RichLog).write(text)
+
+    def _log_ended(self, stop: threading.Event, error: BcomeError | None) -> None:
+        if stop is not self._log_stop:
+            return
+        if error is not None:
+            self._log_state = f"✗ {error.message}" + (f" → {error.hint}" if error.hint else "")
+        elif self._log_state != "stopped":
+            self._flush_held()
+            self._log_state = "stopped" if stop.is_set() else "ended"
+        self._draw_logs_title()
+
+    def _flush_held(self) -> None:
+        logs = self.query_one("#logs", RichLog)
+        for text in self._log_held:
+            logs.write(text)
+        self._log_held = []
+
+    def action_pause_logs(self) -> None:
+        if self._log_state == "following":
+            self._log_state = "paused"
+        elif self._log_state == "paused":
+            self._flush_held()
+            self._log_state = "following"
+        self._draw_logs_title()
+
+    def action_close_logs(self) -> None:
+        if self._log_stop is not None:
+            self._log_stop.set()
+        self._log_stop, self._log_state, self._log_held = None, "", []
+        self.query_one("#logs-pane").remove_class("shown")
+        self._side()
+
+    def _draw_logs_title(self) -> None:
+        state = self._log_state
+        text = Text.assemble(("LOGS  ", f"bold {self.role('muted')}"), (self._log_where, self.role("emph")))
+        if self._log_pods:
+            text.append(f" · {self._log_pods} pod{'s' if self._log_pods != 1 else ''}", style=self.role("muted"))
+        if state.startswith("✗"):
+            text.append(f"   {state}", style=PALETTE["red"])
+        elif state == "paused":
+            text.append("   paused", style=PALETTE["yellow"])
+            if self._log_held:
+                text.append(f" · ↓ {len(self._log_held)} new", style=f"bold {PALETTE['yellow']}")
+            text.append("   p resumes · x closes", style=self.role("muted"))
+        elif state == "following":
+            text.append("   following", style=PALETTE["green"])
+            text.append("   p pauses · x closes", style=self.role("muted"))
+        elif state:
+            text.append(f"   {state}", style=self.role("muted"))
+            text.append("   x closes", style=self.role("muted"))
+        self.query_one("#logs-title", Static).update(text)
+
+    def on_unmount(self) -> None:
+        if self._log_stop is not None:
+            self._log_stop.set()  # leaving the page stops what it follows
+        self._stop_command.set()
 
     def run_line(self, line: str) -> None:
         """Run a command line at this place: into the output pane, or with the terminal when it needs it."""
         if self.running is not None:
             self.notify(f"Wait for '{self.running}' to finish.", severity="warning")
             return
+        surface = surface_for(self.session, self.place, line)
+        if surface == "logs":
+            self.open_logs(line)
+            return
         output = self.query_one("#output", RichLog)
         output.add_class("shown")
+        self._side()
         output.write(Text.assemble(("❯ ", PALETTE["green"]), (line, f"bold {self.role('emph')}"),
                                    ("   at " + self.place.path, self.role("muted"))))
-        if needs_terminal(self.session, self.place, line):
+        if surface == "terminal":
             self._step_aside(line)
             return
         self.running = line
+        self._stop_command = threading.Event()
         width = max(40, (self.size.width * 55) // 100 - 4)
-        self.run_worker(partial(self._run_captured, line, self.place, width), thread=True, group="command")
+        self.run_worker(partial(self._run_captured, line, self.place, width, self._stop_command), thread=True,
+                        group="command")
 
-    def _run_captured(self, line: str, place: Node, width: int) -> None:
+    def _run_captured(self, line: str, place: Node, width: int, stop: threading.Event) -> None:
         """In a worker thread: output arrives line by line, a question opens a dialog and waits for it."""
         output = self.query_one("#output", RichLog)
         try:
             outcome = run_captured(self.session, place, line,
                                    lambda text: self.call_from_thread(output.write, Text.from_ansi(text)),
-                                   lambda prompt: self.call_from_thread(self._ask, prompt), width=width)
+                                   lambda prompt: self.call_from_thread(self._ask, prompt), width=width, stop=stop)
         finally:
             self.running = None
+        if stop.is_set():
+            self.call_from_thread(output.write, Text("■ stopped", style=PALETTE["yellow"]))
         self.call_from_thread(self._finished, outcome)
 
     async def _ask(self, prompt: str) -> str:

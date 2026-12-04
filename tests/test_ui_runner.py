@@ -81,7 +81,7 @@ class TestTerminal:
         ("exec ls", "/prod/shop/po/checkout-abc", True),
         ("k get pods", "/prod/shop", True),
         ("helm list", "/prod/shop", True),
-        ("logs -f", "/prod/shop/po/checkout-abc", True),
+        ("logs -f", "/prod/shop/po/checkout-abc", False),  # the logs pane follows (D56)
         ("logs", "/prod/shop/po/checkout-abc", False),
         ("login", "/prod", True),
         ("status", "/prod", False),

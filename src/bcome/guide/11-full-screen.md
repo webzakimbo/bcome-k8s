@@ -27,6 +27,9 @@ What is below is loaded in the background, so the screen never waits; a place th
 | `-` | go back to the previous place |
 | `:` | type a command to run here, as in the shell (mouse: click a command in the bar) |
 | `o` | show or hide the output pane |
+| `ctrl+c` | stop the command running into the output pane (what it streams) |
+| `p` | pause or resume the logs pane; what arrives meanwhile is counted, then shown |
+| `x` | stop following and close the logs pane |
 | `r` | read what is below again now (it also refreshes on its own: `ui: refresh` in settings) |
 | `t` | switch between light and dark |
 | `?` | list these keys |
@@ -38,9 +41,19 @@ Click a command in the bar, or type `:` and a command line, as you would in the 
 
 - **Output** goes to a pane beside what is below, each command headed by `❯` and where it ran. `o` hides or shows the pane. One command runs at a time.
 - **Questions** a command asks, such as typing a protected environment's name before a change, open as a dialog. `esc` answers nothing, and nothing is changed.
-- **A command that needs a keyboard and screen of its own** steps aside: `shell`, `exec`, `k` and `helm`, `logs -f` and `login` get the terminal, as in the shell, and `enter` brings you back to the page afterwards. Plugin commands say so with `ui="terminal"` (see [Plugins](08-plugins.md)).
+- **A command that needs a keyboard and screen of its own** steps aside: `shell`, `exec`, `k` and `helm`, and `login` get the terminal, as in the shell, and `enter` brings you back to the page afterwards. Plugin commands say so with `ui="terminal"` (see [Plugins](08-plugins.md)).
 - A bar command that needs more words, such as `scale` or `find`, opens the command line with its name typed for you.
+- `ctrl+c` stops a command that is streaming into the output pane.
 - Tunnels opened here run in the background, as in the shell; `:tunnels` lists them.
+
+## Logs
+
+`logs` (from the bar, or `:logs` with any of its options, such as `:logs --tail 50` or `:logs -c sidecar`) opens a logs pane under the output and follows: the pod's last 100 lines, or the last 10 of each pod for a workload, app or namespace, then new lines as they come, each with its pod's name in its own colour.
+
+- The logs keep following while you move around and run other commands, so you can watch a deployment's pods while you restart it. The pane's title says what it follows.
+- `p` pauses: new lines are held and counted (`↓ 12 new`) so you can read; `p` again shows them and carries on.
+- `x` stops following and closes the pane. `logs` somewhere else replaces what it followed; leaving `ui` stops it.
+- `:logs --no-follow` prints the last lines into the output pane instead.
 
 ## Installing and colours
 
