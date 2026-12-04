@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import IO
+import os
+from typing import IO, Any, Mapping
 
 from rich.console import Console
 from rich.theme import Theme
@@ -97,3 +98,45 @@ def make_console(file: IO[str] | None = None, force_terminal: bool | None = None
     if width is None and not console.is_terminal:
         console = build(PIPED_WIDTH)  # don't squeeze piped output into 80 columns
     return console
+
+
+# ── bcome ui (D38, D53): surfaces from the base tones, for a dark or a light terminal ──
+
+UI_ROLES: dict[str, dict[str, str]] = {
+    "dark": {"page": _P["base03"], "raised": _P["base02"], "body": _P["base0"], "muted": _P["base01"],
+             "emph": _P["base1"]},
+    "light": {"page": _P["base3"], "raised": _P["base2"], "body": _P["base00"], "muted": _P["base1"],
+              "emph": _P["base01"]},
+}
+
+
+def ui_theme(mode: str) -> dict[str, Any]:
+    """The arguments of a Textual `Theme` for `mode`, every colour from `PALETTE`. Textual derives shades of
+    the ones it is given; those its widgets use are pinned here so nothing outside the palette is drawn."""
+    r = UI_ROLES[mode]
+    return {
+        "name": f"bcome-{mode}", "primary": _P["blue"], "secondary": _P["cyan"], "accent": _P["magenta"],
+        "warning": _P["yellow"], "error": _P["red"], "success": _P["green"], "foreground": r["body"],
+        "background": r["page"], "surface": r["page"], "panel": r["raised"], "boost": r["raised"],
+        "dark": mode == "dark",
+        "variables": {
+            **r,
+            "block-cursor-background": r["raised"], "block-cursor-foreground": r["emph"],
+            "block-cursor-blurred-background": r["raised"], "block-cursor-blurred-foreground": r["body"],
+            "block-hover-background": r["raised"], "scrollbar": r["raised"], "scrollbar-hover": r["muted"],
+            "scrollbar-active": _P["blue"], "scrollbar-background": r["page"],
+            "scrollbar-background-hover": r["page"], "scrollbar-background-active": r["page"],
+            "scrollbar-corner-color": r["page"], "input-cursor-background": r["emph"],
+            "input-cursor-foreground": r["page"], "input-selection-background": r["raised"],
+            "border": _P["blue"], "border-blurred": r["raised"],
+            "screen-selection-background": r["raised"], "screen-selection-foreground": r["emph"],
+        },
+    }
+
+
+def terminal_background(env: Mapping[str, str] = os.environ) -> str:
+    """"light" or "dark", from COLORFGBG ("fg;bg", which iTerm2 sets): a white or light grey background is
+    light. Without it, dark; `t` switches in `ui`."""
+    last = env.get("COLORFGBG", "").split(";")[-1]
+    return "light" if last in ("7", "15") else "dark"
+

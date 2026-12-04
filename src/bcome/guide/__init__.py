@@ -18,6 +18,7 @@ GUIDE_FILES: tuple[str, ...] = (
     "08-plugins.md",
     "09-troubleshooting.md",
     "10-agents.md",
+    "11-full-screen.md",
 )
 
 

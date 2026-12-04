@@ -78,13 +78,14 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [x] `bcome mcp tools|instructions|call`: the tools without an MCP client, built in (D52); the user's script, `bcome-agent`, did this from outside
 - [x] Install troubleshooting: `PIPX_DEFAULT_PYTHON` for machines whose default Python uv refuses
 
-## M6. A spike of `ui` in a real iTerm2 (D38)
+## M6. A spike of `ui` in a real iTerm2 (D38) (built, branch `m6-ui`; waiting for the user's try in iTerm2)
 
-- [ ] The optional extra `bcome-eks[ui]` with Textual pinned exactly; `ui` without it stops with an install hint
-- [ ] `ui` takes turns with the prompt_toolkit shell in one process and returns to the place reached; check it in a real iTerm2, not only headless
-- [ ] A Textual theme built in `ui/theme.py` from `PALETTE` (D37), Textual's derived shades overridden, and a test that every colour the interface resolves is in the palette
-- [ ] Light and dark followed through iTerm2's theme reports (DSR 996, DECSET 2031), OSC 11 as a fallback
-- [ ] One node page over the real tree; record the outcome as a decision
+- [x] The optional extra `bcome-eks[ui]` with Textual pinned exactly; `ui` without it stops with an install hint
+- [x] `ui` takes turns with the prompt_toolkit shell in one process and returns to the place reached; checked in a real pseudo-terminal (D53)
+- [ ] Checked by the user in iTerm2
+- [x] A Textual theme built in `ui/theme.py` from `PALETTE` (D37), Textual's derived shades overridden, and a test that every colour the interface resolves is in the palette
+- [x] Light and dark: from `COLORFGBG` at start, `t` to switch (D53). Following iTerm2's theme changes live (DSR 996, DECSET 2031) later
+- [x] One node page over the real tree; the outcome so far recorded as D53
 
 ## M7. `ui`: the node page and panes (D39)
 

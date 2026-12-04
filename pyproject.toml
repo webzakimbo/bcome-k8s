@@ -20,10 +20,14 @@ dependencies = [
 mcp = [
     "mcp==2.3.0",  # bcome mcp: serving AI agents (D36, D48)
 ]
+ui = [
+    "textual==8.2.8",  # bcome ui: the full-screen interface, for iTerm2 (D38)
+]
 dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "mcp==2.3.0",
+    "textual==8.2.8",
 ]
 
 [project.urls]

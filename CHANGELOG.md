@@ -12,6 +12,7 @@ Dev tags carry everything below, for testing before 0.4.0: `v0.4.0.dev1`, then `
 
 **Added**
 
+- `ui [PATH]`: a full-screen view of a place, for iTerm2 (the `ui` extra: `pipx inject bcome-eks "textual==8.2.8"`): the place and its facts, what is below with its health, the commands that apply; `enter` goes in, `esc` up, `-` back, `t` light/dark, `q` back to the shell where you ended up. See the guide's Full-screen view page.
 - `environment_timeout` in `bcome-eks.yml` (default `10s`): commands that read several environments (`status`, `find`, `tree`, `query`, `workon`) skip one that hasn't answered by then, name it, and stop its calls, instead of waiting for it.
 - `bcome mcp tools`, `bcome mcp instructions` and `bcome mcp call TOOL [JSON]`: the agent tools from a shell, with the same limits, for agents without an MCP client; no SDK needed.
 - `@command(..., mcp=True)` serves a plugin command to agents as a tool (read-only commands only; `sensitive=True` keeps it behind `mcp: sensitive`).

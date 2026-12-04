@@ -367,3 +367,13 @@ Decided by the user on 4 December 2026, after testing `v0.4.0.dev2` on dev.
 - **Not merged into `main`, not released.** M1–M5 and what follows (the full-screen interface) stay on their own branches, tagged as dev versions when there is something to try, and may be forked into a separate project. Two reasons: serving agents beyond dev and uat needs the security team's approval, and the full-screen interface (D38–D41) is designed for iTerm2, so it makes bcome Mac-only. `main` stays the general, released bcome. Sessions must not merge or release this work without being asked.
 - **`bcome mcp tools | instructions | call TOOL [JSON]`:** the agent tools from a shell, with the same limits, for agents without an MCP client (the user's machine with the client project has none, and used a client script). It calls `AgentTools` directly, so it needs neither the SDK nor the protocol; the answer is JSON on stdout, and exit statuses tell a tool error (1) from a usage problem (2), as the user's script did.
 
+## D53. The first `ui`: a node page, taking turns with the shell
+
+Decided on 4 December 2026, building M6 (plan.md), the spike D38 called for.
+
+- **What it is:** `ui` (anywhere, in the `ui` extra with Textual 8.2.8 pinned) opens one node page (D39) over the real tree: the path, the place and its facts, what is below with health as glyph, word and colour, and the commands that apply there. `enter` goes in, `esc` up, `-` back, `t` light/dark, `q` back to the shell at the place reached.
+- **Taking turns works:** the shell calls the page after its prompt returns, the page uses the alternate screen and returns the node it was left at. Checked in a real pseudo-terminal: the shell, `ui`, a move and `q`, then the shell at the new place, still working. To be confirmed by the user in iTerm2.
+- **Light or dark from `COLORFGBG`,** which iTerm2 sets, rather than an OSC 11 query: no terminal round trip before the app starts, and `t` corrects a wrong guess. DSR 996 / DECSET 2031 (following theme changes live) wait for a later step.
+- **Data stays apart from drawing:** `ui/page.py` has no Textual in it, as D43's data layer has no rendering; the app only draws.
+- **Not yet:** running commands from the bar, the panes (kubectl, logs, the running list), live refresh, the chat. They follow in M7–M9 once the user has tried this.
+

@@ -18,6 +18,7 @@ This guide was installed with `bcome guide`. Re-run `bcome guide --force` after 
 | [Plugins](08-plugins.md) | Writing your own commands in Python |
 | [Troubleshooting](09-troubleshooting.md) | Common errors and their fixes |
 | [Agents](10-agents.md) | Serving AI agents with `bcome mcp`: the tools, the limits, the settings |
+| [Full-screen view](11-full-screen.md) | `ui`: one place at a time, full screen, for iTerm2 |
 
 ## Quick start
 

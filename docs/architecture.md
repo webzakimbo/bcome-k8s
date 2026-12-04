@@ -124,6 +124,15 @@ The CLI half of D36's "I want to know something specific" (D47).
 
 - **`query PATTERN [FIELDS…]`** (`_query_data`): the pattern is made absolute from where you are (`selection.absolute`) and resolved with `resolve_many(..., workers=TREE_WORKERS)`; a kind list stands for its objects; each object or container becomes a row of `path` and the fields (`status` by default). Branches that can't be read are listed, the rest still answer.
 
+## The full-screen view (`ui/fullscreen.py`, `ui/page.py`)
+
+`ui` (D38, D53): a Textual app, in the `ui` extra, opened from the shell or the CLI.
+
+- **Taking turns with the shell:** `cmd_ui` runs `fullscreen.run_page(session, node)` after prompt_toolkit's prompt has returned, so only one of them owns the terminal; Textual's `run()` uses the alternate screen and gives it back on exit. The page returns the node it was left at, and `cmd_ui` navigates there. Without a terminal (`Session.interactive`) it refuses; without Textual (imported with `importlib` so tests can hide it) it gives the install hint.
+- **A node page** (`NodePage`): the path (a red band for protected environments), the place with its facts, what is below in a `DataTable`, and the commands that apply (`page.commands_at`, as `help` lists them). `page.rows_of` and `page.facts_of` hold what is shown, without Textual, so they are tested without the extra. Loading what is below runs in a worker thread (`run_worker(thread=True)`) and results arrive through `call_from_thread`; a token drops results for a place already left.
+- **Keys:** `enter`/double click go in, `esc` goes up (the cursor lands on where you came from), `-` goes back, `t` switches light and dark, `q` returns to the shell.
+- **Colours:** `ui/theme.py` builds the Textual theme arguments (`ui_theme`) from `PALETTE` and `UI_ROLES` (page, raised, body, muted and emphasis from the base tones, D37), pinning the variables Textual's widgets use; a test checks every colour is in the palette. `terminal_background` reads `COLORFGBG` (iTerm2 sets it) to start light or dark.
+
 ## Agents (`mcp_tools.py`)
 
 What `bcome mcp` serves (D36, D48), written without the MCP SDK so it is tested on its own.

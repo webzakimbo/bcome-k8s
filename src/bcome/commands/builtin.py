@@ -752,6 +752,21 @@ def _find_data(session: Session, term: str, node: Node, limit: int) -> dict[str,
     }
 
 
+def cmd_ui(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """The full-screen view here (D38, D53); the shell moves to wherever it is left."""
+    if not session.interactive:
+        raise UsageError("bcome ui needs a terminal", hint="Run it from iTerm2: bcome ui, or ui in the bcome shell.")
+    try:
+        import importlib
+        fullscreen = importlib.import_module("bcome.ui.fullscreen")  # Textual comes with the ui extra
+    except ImportError:
+        raise UsageError("bcome ui needs the ui extra",
+                         hint='Install it: pipx inject bcome-eks "textual==8.2.8"') from None
+    place = fullscreen.run_page(session, node)
+    if place is not None and place is not session.cwd:
+        session.navigate(place)
+
+
 def cmd_find(session: Session, node: Node, args: dict[str, Any]) -> None:
     """Find things by part of their name, everywhere unless given a place: `go` without the jump."""
     data = _find_data(session, args["term"], node if args["path"] else session.root, args["limit"])
@@ -1808,6 +1823,7 @@ def build_table() -> CommandTable:
         Command("ls", "List what is here, with health", "Navigate", cmd_ls, (PATH, OUTPUT), many="ignore"),
         Command("cd", "Move to a path (.. up, - back, / root)", "Navigate", cmd_cd,
                 (Param("target", "Path to move to", positional=True, optional=True, completes="path"),), many="ignore"),
+        Command("ui", "Open the full-screen view here (for iTerm2)", "Navigate", cmd_ui, (PATH,), many="ignore"),
         Command("find", "Find things by part of their name, everywhere or below a place", "Navigate", cmd_find, (
             Param("term", "Part of a name, or of a path", positional=True),
             PATH,

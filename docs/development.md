@@ -70,6 +70,10 @@ Fixtures:
 
 Built-in rules go in `k8s/model.py` (an object's own health and reason, D43) or `findings.py` (judgements that need the project's `StatusSettings`, D45), tested in `test_model.py` and `test_findings.py`. What only a team knows belongs in that project's `@check` (D46), not here. `TestChecks` in `test_plugins.py` shows how a check is exercised through `PluginSession`.
 
+### Test `ui`
+
+`tests/test_ui_page.py` tests what a page shows (`ui/page.py`) and the theme without Textual. `tests/test_ui_fullscreen.py` drives `NodePage` with Textual's Pilot in `asyncio.run` (no pytest plugin), over the fake cluster; it is skipped without the extra. Read the screen inside the `run_test` block: once it closes the widgets are gone (the tests' `Screen` takes a snapshot). To check the hand-over between the shell and `ui` in a real terminal, run `.venv/bin/bcome` under `pty.fork()` with a stand-in `kubectl` (see D53).
+
 ### Test tunnels
 
 `Harness` in `tests/test_session.py` replaces the backend's `spawn` with one that records the call in `h.spawned` and returns a `FakeProc` (`tests/fakes.py`) in `h.procs`, and gives the session a `Tunnels` whose ports are always free and ready. Its foreground wait ends at once, as Ctrl-C would. Set `h.session.holds_tunnels = True` for the shell's background behaviour; set a proc's `exit_code` to make its tunnel go down. `tests/test_tunnels.py` tests the registry alone.
