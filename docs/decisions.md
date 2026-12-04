@@ -351,3 +351,12 @@ Decided on 4 December 2026, from testing the dev tag on the user's machine: `fin
 - **What it was running is killed,** not left to finish in the background: `Kubectl` remembers its running processes so they can be cancelled, and nothing lingers to hold the shell or delay exit.
 - **Commands on one place keep the 90-second limit:** when you ask about one environment, a slow answer is still the answer you want.
 
+## D51. `explain` works wherever `status` does
+
+Decided by the user on 4 December 2026, from testing the dev tag: at an environment they ran `status`, then `explain`, which wasn't offered there. A command appears in the menus where it can be used, and the natural next step after `status` has to be usable where `status` is.
+
+- **At a place** (`/`, a collection, an environment, a namespace, an app, a list), `explain` shows what `status` finds there and explains the worst problems, five by default (`--limit`), as it explains one object.
+- **Each cause once:** a workload explained covers its pods; a failing pod explained covers the workload it makes unhealthy (its rollout is in the pod's explanation's context). Findings that aren't objects (a plugin's check on an app) are listed, not explained.
+- **At an object or container** it is unchanged. The MCP tool of the same name takes places too, with the same limits on sensitive data.
+- **The principle, recorded:** every command is offered by `help` and completion exactly where it works (the definition of done, item 2). When a user expects a command somewhere, consider making it work there rather than leaving it absent.
+

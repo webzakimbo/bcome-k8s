@@ -61,6 +61,10 @@ class TestCalls:
         rows = tools(project_dir).call("query", {"pattern": "/*/shop/deploy/*", "fields": ["name"]})["rows"]
         assert rows == [{"path": "/dev/shop/deploy/checkout", "name": "checkout"}]
 
+    def test_explain_a_place(self, project_dir: Path) -> None:
+        data = tools(project_dir).call("explain", {"path": "/dev/shop"})
+        assert [x["path"] for x in data["explained"]] == ["/dev/shop/po/checkout-def"]
+
     def test_explain(self, project_dir: Path) -> None:
         data = tools(project_dir).call("explain", {"path": "/dev/shop/po/checkout-def"})
         assert data["status"]["reason"] == "CrashLoopBackOff"

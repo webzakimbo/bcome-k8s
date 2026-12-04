@@ -5,7 +5,7 @@ bcome can serve AI agents (Claude Code, other MCP clients) the same answers it g
 | Question | Tools |
 |---|---|
 | "I want to know something specific" | `find` (a name to paths), `get` (one object, or some fields), `query` (one row per match of a pattern, across environments) |
-| "Something is wrong: what?" | `status` (only what isn't OK, worst first), then `explain` (everything about one thing) |
+| "Something is wrong: what?" | `status` (only what isn't OK, worst first), then `explain` (everything about one thing, or the worst problems at a place) |
 
 They are the commands of the same names, returning data. Your plugins' [`@check`](08-plugins.md#check) findings are part of `status`.
 

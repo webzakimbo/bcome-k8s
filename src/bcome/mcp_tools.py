@@ -108,12 +108,14 @@ class AgentTools:
                      f"(warn or bad), a reason code, a since time and a source (bcome, or a project's check). "
                      f"Start here when something is wrong, then explain a path. {served} {PATHS}",
                      _schema({"path": {**_STRING, "description": "Default /: everything served"}})),
-            ToolSpec("explain", "Explain one thing",
-                     f"Everything about one object or container: status, conditions, rollout, containers and their "
-                     f"last exits, recent events, relations"
-                     f"{', and the last log lines of failing containers' if self.sensitive else ''}. "
-                     f"{served} {PATHS}",
-                     _schema({"path": _STRING}, ["path"])),
+            ToolSpec("explain", "Explain what is wrong",
+                     f"At an object or container: everything about it: status, conditions, rollout, containers and "
+                     f"their last exits, recent events, relations"
+                     f"{', and the last log lines of failing containers' if self.sensitive else ''}. At a place (an "
+                     f"environment, namespace or app): what status finds there, with the worst problems explained "
+                     f"(limit, default 5). {served} {PATHS}",
+                     _schema({"path": _STRING, "limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                             ["path"])),
             *[self._plugin_spec(name, registrations, served) for name, registrations in self._plugins().items()],
         ]
 
@@ -211,8 +213,13 @@ class AgentTools:
     def _explain(self, session: Session, args: dict[str, Any]) -> dict[str, Any]:
         node = session.resolve(args["path"])
         if not isinstance(node, (ResourceNode, ContainerNode)):
-            raise UsageError(f"{node.path} is a place, not an object", hint="status shows what is wrong below a place.")
-        data = builtin._explain_data(session, node, logs=self.sensitive)
+            data = builtin._explain_place_data(session, [node], args.get("limit") or builtin.EXPLAIN_LIMIT,
+                                               logs=self.sensitive)
+            data["explained"] = [self._hide_messages(item) for item in data["explained"]]
+            return data
+        return self._hide_messages(builtin._explain_data(session, node, logs=self.sensitive))
+
+    def _hide_messages(self, data: dict[str, Any]) -> dict[str, Any]:
         if not self.sensitive:  # event messages carry text from inside the cluster: where instructions get planted
             data["events"] = [{**e, "message": HIDDEN} for e in data["events"]]
         return data

@@ -73,7 +73,7 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 
 - [x] `find` hung on an unreachable environment: commands that read several environments now skip one after `environment_timeout` and kill its calls (D50)
 - [x] Install problems on that machine (Homebrew Python refused by uv; `pipx --force` ignoring `--python`): troubleshooting page and README
-- [ ] `explain` and `find` "not in the menu": `help` and Tab completion offer `find` everywhere and `explain` at objects and containers; waiting for which menu, and where
+- [x] `find` was in the menus. `explain` wasn't offered at an environment, where the user ran it after `status`: it now works wherever `status` does, explaining the worst problems there (D51)
 - [ ] The rest of the checklist (status, query, tunnels, `bcome mcp` with Claude Code)
 
 ## M6. A spike of `ui` in a real iTerm2 (D38)

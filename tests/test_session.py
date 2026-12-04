@@ -699,7 +699,54 @@ class TestExplain:
         assert data["path"] == "/prod/shop/po/checkout-def" and data["logs"][0]["container"] == "app"
 
     def test_where_it_applies(self, h: Harness) -> None:
-        assert "explain" in h.run("explain prod/shop") and "a resource or container" in h.run("help explain")
+        assert "where: anywhere" in h.run("help explain")
+
+
+class TestExplainAPlace:
+    """At a place, `explain` explains the worst problems `status` finds there, each object once (D51)."""
+
+    def test_an_environment(self, h: Harness) -> None:
+        data = json.loads(h.run("explain dev -o json"))
+        assert data["path"] == "/dev" and [x["path"] for x in data["findings"]] == ["/dev/shop/po/checkout-def"]
+        (item,) = data["explained"]
+        assert (item["path"], item["status"]["reason"]) == ("/dev/shop/po/checkout-def", "CrashLoopBackOff")
+        assert data["more"] == 0
+
+    def test_a_namespace_and_an_app(self, h: Harness) -> None:
+        for place in ("dev/shop", "dev/shop/app/checkout"):
+            assert [x["path"] for x in json.loads(h.run(f"explain {place} -o json"))["explained"]] == [
+                "/dev/shop/po/checkout-def"]
+
+    def test_a_workload_covers_its_own_pods(self, h: Harness) -> None:
+        h.backend.namespaces["shop"][0]["status"]["readyReplicas"] = 1
+        data = json.loads(h.run("explain dev/shop -o json"))
+        assert [x["path"] for x in data["findings"]] == ["/dev/shop/po/checkout-def", "/dev/shop/deploy/checkout"]
+        assert [x["path"] for x in data["explained"]] == ["/dev/shop/po/checkout-def"]
+
+    def test_a_limit_and_what_is_left(self, h: Harness) -> None:
+        h.backend.namespaces["shop"] += [f.pod(f"broken-{i}", waiting="CrashLoopBackOff") for i in range(3)]
+        data = json.loads(h.run("explain dev/shop --limit 2 -o json"))
+        assert len(data["explained"]) == 2 and data["more"] == 2
+        out = h.run("explain dev/shop --limit 2")
+        assert "2 more" in out and "--limit" in out
+
+    def test_nothing_wrong(self, h: Harness) -> None:
+        assert "Nothing wrong in /dev/kong" in h.run("explain dev/kong")
+
+    def test_for_people(self, h: Harness) -> None:
+        out = h.run("explain dev")
+        assert "1 problem" in out and "/dev/shop/po/checkout-def" in out and "CONTAINERS" in out
+
+    @pytest.mark.parametrize("place", ["/", "/dev", "/dev/shop", "/dev/shop/app/checkout", "/dev/shop/deploy/checkout"])
+    def test_offered_wherever_it_works(self, h: Harness, place: str) -> None:
+        from prompt_toolkit.completion import CompleteEvent
+        from prompt_toolkit.document import Document
+
+        from bcome.shell import BcomeCompleter
+        h.run(f"cd {place}")
+        assert re.search(r"^\s*explain\b", h.run("help"), re.MULTILINE)
+        offered = [c.text for c in BcomeCompleter(h.session).get_completions(Document("ex"), CompleteEvent())]
+        assert "explain" in offered
 
 
 class TestFind:

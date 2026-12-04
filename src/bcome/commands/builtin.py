@@ -1040,12 +1040,79 @@ def _rollout(r: Resource) -> dict[str, Any] | None:
             "images": [short_image(str(c.get("image", ""))) for c in containers]}
 
 
+EXPLAIN_LIMIT = 5  # problems explained at a place
+
+
+def _explain_place_data(session: Session, nodes: list[Node], limit: int, logs: bool = True) -> dict[str, Any]:
+    """`explain` at a place (D51): what `status` finds there, and the worst problems explained, each object once.
+    A workload explained covers its pods; findings that aren't objects (a plugin's, on an app) are listed only."""
+    data = _status_data(session, nodes)
+    found = data.pop("_found")
+    explained: list[dict[str, Any]] = []
+    covered: set[tuple[str, str]] = set()  # (namespace path, pod name) already explained
+    owners: set[str] = set()  # workloads whose failing pod was explained: the pod is their problem's cause
+    left = 0
+    for finding in found:
+        namespace, name = finding.path.rsplit("/", 2)[0], finding.path.rsplit("/", 1)[-1]
+        if (finding.kind == "Pod" and (namespace, name) in covered) or finding.path in owners:
+            continue
+        try:
+            target = session.resolve(finding.path)
+        except BcomeError:
+            continue
+        if not isinstance(target, (ResourceNode, ContainerNode)):
+            continue
+        if len(explained) >= limit:
+            left += 1
+            continue
+        item = _explain_data(session, target, logs)
+        explained.append(item)
+        ns_path = target.namespace_node.path if target.namespace_node else ""
+        covered |= {(ns_path, c["pod"]) for c in item["containers"]}
+        if isinstance(target, ResourceNode) and target.resource.kind.name == "Pod":
+            owner = _tunnel_owner(target, target.resource)
+            if owner:
+                owners.add(owner)
+    return {**data, "explained": explained, "more": left}
+
+
 def cmd_explain(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """Everything about one object; at a place, the worst problems there, explained (D51)."""
+    if not isinstance(node, (ResourceNode, ContainerNode)):
+        nodes = session.targets or [node]
+        data = _explain_place_data(session, nodes, args["limit"])
+        if args["output"]:
+            _emit(session, data, args["output"])
+            return
+        where = nodes[0].path if len(nodes) == 1 else "the selection"
+        for item in data["unreadable"]:
+            session.report(render.warning(f"Couldn't read {item['path']}: {item['error']}"))
+        for item in data["check_errors"]:
+            session.report(render.warning(f"Check {item['check']} failed at {item['path']}: {item['error']}"))
+        if not data["findings"]:
+            session.out(render.success(f"Nothing wrong in {where}."))
+            return
+        now = session.now()
+        count = len(data["findings"])
+        out: list[RenderableType] = [render.title("explain", where), render.info(
+            f"    {count} problem{'s' if count != 1 else ''} here (status lists them); "
+            f"the worst {len(data['explained'])} explained below")]
+        for item in data["explained"]:
+            out += [Text(""), render.target_heading(item["path"]), *_explain_lines(item, now)[1:]]
+        if data["more"]:
+            out += [Text(""), render.info(f"    {data['more']} more not explained: explain PATH, or --limit "
+                                          f"{args['limit'] + data['more']}")]
+        session.out(*out)
+        return
     data = _explain_data(session, node)
     if args["output"]:
         _emit(session, data, args["output"])
         return
-    now = session.now()
+    session.out(*_explain_lines(data, session.now()))
+
+
+def _explain_lines(data: dict[str, Any], now: Any) -> list[RenderableType]:
+    """One explained object, for people: a title, a headline, then the sections that apply."""
     status = Status(data["status"]["text"], Health(data["status"]["health"]), data["status"]["reason"],
                     parse_time(data["status"]["since"]))
     head = Text.assemble(("    ", ""), (data["kind"].lower(), "bc.muted"), " ", (data["name"], "bc.key"), "   ")
@@ -1090,7 +1157,7 @@ def cmd_explain(session: Session, node: Node, args: dict[str, Any]) -> None:
              render.status_text(Status(x["status"]["text"], Health(x["status"]["health"])))] for x in data["related"]]))
     if data["unavailable"]:
         out.extend([Text(""), render.info(f"    Couldn't read: {', '.join(data['unavailable'])}")])
-    session.out(*out)
+    return out
 
 
 def _event_records(node: Node, warnings_only: bool) -> list[dict[str, Any]]:
@@ -1779,9 +1846,12 @@ def build_table() -> CommandTable:
                   positional=True, rest=True, optional=True),
             OUTPUT,
         ), applies=either(is_container, is_resource), prepare=_get_prepare, where="a resource or container"),
-        Command("explain", "Everything about one thing: status, rollout, containers, events, failing logs, relations",
-                "Inspect", cmd_explain, (PATH, OUTPUT), applies=either(is_container, is_resource),
-                where="a resource or container"),
+        Command("explain", "Explain what's wrong: one thing in depth, or the worst problems here",
+                "Inspect", cmd_explain, (
+                    PATH,
+                    Param("limit", "At a place: most problems to explain", type=int, default=EXPLAIN_LIMIT),
+                    OUTPUT,
+                ), many="together"),
         Command("events", "Recent events, oldest first", "Inspect", cmd_events,
                 (PATH, Param("warnings", "Warnings only", flag=True, short="-w"), OUTPUT),
                 applies=lambda n: in_cluster(n) and not isinstance(n, KindNode),
