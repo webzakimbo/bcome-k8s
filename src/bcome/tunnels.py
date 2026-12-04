@@ -107,13 +107,29 @@ class Tunnels:
                 raise UsageError(f"No free local port from {start}", hint="Stop some tunnels: tunnels stop all")
         return port
 
-    def open(self, backend: Any, namespace: str | None, target: str, path: str, remote: int, local: int,
-             held_by: str = "you", owner: str = "") -> Tunnel:
-        """Start a tunnel and return it once localhost:LOCAL answers; raise and hold nothing if it doesn't."""
+    def ensure_unheld(self, local: int) -> None:
         holder = next((t for t in self.all() if t.local == local), None)
         if holder is not None:
             raise UsageError(f"localhost:{local} is already tunnel {holder.id}",
-                             hint=f"Pick another local port (LOCAL:{remote}), or `tunnels stop {holder.id}`.")
+                             hint=f"Pick another local port, or `tunnels stop {holder.id}`.")
+
+    def record(self, target: str, path: str, namespace: str | None, remote: int, local: int, held_by: str) -> Tunnel:
+        """List a tunnel something else runs (a plugin's `ctx.port_forward`), so it is seen and its port is held."""
+        with self._lock:
+            number, self._next = self._next, self._next + 1
+            tunnel = Tunnel(number, path, target, namespace, remote, local, held_by, None, self._now(), status="up")
+            self._tunnels.append(tunnel)
+        return tunnel
+
+    def forget(self, tunnel: Tunnel) -> None:
+        with self._lock:
+            if tunnel in self._tunnels:
+                self._tunnels.remove(tunnel)
+
+    def open(self, backend: Any, namespace: str | None, target: str, path: str, remote: int, local: int,
+             held_by: str = "you", owner: str = "") -> Tunnel:
+        """Start a tunnel and return it once localhost:LOCAL answers; raise and hold nothing if it doesn't."""
+        self.ensure_unheld(local)
         if not self._is_free(local):
             raise UsageError(f"localhost:{local} is in use by another program",
                              hint=f"Pick another local port: tunnel PATH OTHER:{remote}")

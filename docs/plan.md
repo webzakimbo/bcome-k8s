@@ -33,7 +33,7 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 - [x] **`-o json` on those commands**, from the same data (the UX review item). `ls` keeps Kubernetes' fields and adds a `bcome` block
 - [x] Docs: architecture (the data layer), decisions (D43), development (how to add a reason; data first, then drawing), guide (`06-commands.md`), changelog, status
 
-## M2. Tunnels held by bcome, in the shell (D40) (in progress, branch `m2-tunnels`)
+## M2. Tunnels held by bcome, in the shell (D40) (done, branch `m2-tunnels`)
 
 - [x] A tunnel registry in the bcome process: target path, local and remote ports, held by (user or plugin), status (connecting, up, reconnecting, failed, pod gone), start time; `kubectl port-forward` through `Backend.spawn`
 - [x] `tunnel` in the shell runs in the background
@@ -41,8 +41,8 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 - [x] Kept alive: a service tunnel reconnects by itself, with backoff; a pod tunnel goes `down` and `tunnels restart` moves it to a sibling pod (D44)
 - [x] `tunnels`, `tunnels stop ID|all`, `tunnels restart ID` (a command of its own: `tunnel`'s first word is a path); quitting says how many tunnels it closes
 - [x] One-shot `bcome PATH tunnel` from the user's shell stays in the foreground, as today (D44)
-- [ ] `ctx.port_forward` tunnels join the registry ("held by PLUGIN"); fixed local ports per target in `bcome-eks.yml`
-- [ ] `FakeBackend` support and `bcome.testing` for projects; help, completion, guide page, docs
+- [x] `ctx.port_forward` tunnels join the registry ("held by plugin NAME"); fixed local ports per place in `bcome-eks.yml` (`tunnel_ports`). A plugin holding a tunnel beyond its command waits for M8
+- [x] Tests with a fake `spawn` (`tests/fakes.py` `FakeProc`); `PluginSession.tunnels` unchanged for projects; help, completion of tunnel numbers, guide (`04-settings.md`, `05-navigation.md`, `06-commands.md`, `08-plugins.md`, `09-troubleshooting.md`), docs (D44)
 
 ## M3. `status` and `explain` in the CLI, and `@check` (D36, MCP report step 2)
 

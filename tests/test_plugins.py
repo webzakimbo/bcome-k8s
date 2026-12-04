@@ -200,6 +200,27 @@ class TestCtx:
         assert seen == {"backend": h.backend, "namespace": "shop", "target": "service/checkout", "remote": 8080}
         assert "localhost:5555" in h.buf.getvalue()
 
+    def test_a_plugins_tunnel_is_in_the_registry_while_it_runs(self, h: Harness,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+        @contextlib.contextmanager
+        def fake(backend: Any, namespace: str, target: str, remote: int, **kwargs: Any) -> Iterator[int]:
+            yield 5555
+        monkeypatch.setattr("bcome.plugins.port_forward", fake)
+        ctx = Ctx(h.session, h.session.resolve("/prod/shop/svc/checkout"), {}, command="orders")
+        with ctx.port_forward("service/checkout", 8080):
+            (held,) = h.session.tunnels.all()
+            assert (held.address, held.target, held.held_by, held.status) == (
+                "localhost:5555", "service/checkout", "plugin orders", "up")
+            assert held.path == "/prod/shop/svc/checkout"
+        assert h.session.tunnels.all() == []
+
+    def test_a_plugin_asking_for_a_port_bcome_holds_is_refused(self, h: Harness) -> None:
+        h.session.holds_tunnels = True
+        h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        with pytest.raises(UsageError, match="localhost:9000 is already tunnel 1"):
+            with self.ctx(h).port_forward("service/checkout", 8080, local_port=9000):
+                pass
+
     def test_http_and_show(self, h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
         from bcome.http import Response
         calls: list[tuple[Any, ...]] = []

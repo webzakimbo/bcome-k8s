@@ -27,7 +27,7 @@ _CLUSTER_KEYS = {
     "profile", "protected", "namespaces",
 }
 _SETTINGS_KEYS = {"kubeconfig", "kubectl_bin", "aws_bin", "helm_bin", "default_region", "request_timeout",
-                  "app_labels", "protected"}
+                  "app_labels", "protected", "tunnel_ports"}
 
 
 @dataclass(frozen=True)
@@ -71,6 +71,7 @@ class Settings:
     request_timeout: str = "15s"
     app_labels: tuple[str, ...] = ("app.kubernetes.io/name", "app", "k8s-app")
     protected: tuple[str, ...] = ()
+    tunnel_ports: tuple[tuple[str, int], ...] = ()  # (absolute path pattern, local port), in file order
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,9 @@ def load_settings(path: Path) -> Settings:
             raise ConfigError(
                 f"{path}: unknown key '{name}' (allowed: {', '.join(sorted(_SETTINGS_KEYS))})"
             )
+        if name == "tunnel_ports":
+            values[name] = _tunnel_ports(path, value)
+            continue
         if name in ("app_labels", "protected"):
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value) or \
                     (name == "app_labels" and not value):
@@ -204,6 +208,18 @@ def load_settings(path: Path) -> Settings:
             raise ConfigError(f"{path}: '{name}' must be a string")
         values[name] = Path(value).expanduser() if name == "kubeconfig" else value
     return Settings(**values)
+
+
+def _tunnel_ports(path: Path, value: Any) -> tuple[tuple[str, int], ...]:
+    """`tunnel_ports`: path patterns (as `workon` takes them, from the top) to the local port a tunnel there uses."""
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: 'tunnel_ports' must map paths to local ports, e.g. '*/shop/svc/checkout': 18080")
+    ports = []
+    for pattern, port in value.items():
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise ConfigError(f"{path}: 'tunnel_ports': '{pattern}' must be a port number from 1 to 65535")
+        ports.append(("/" + str(pattern).strip("/"), port))
+    return tuple(ports)
 
 
 def load_project(root: Path) -> Project:

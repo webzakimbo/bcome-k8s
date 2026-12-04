@@ -10,6 +10,8 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 **Added**
 
+- `tunnel_ports` in `bcome-eks.yml`: the local port `tunnel` uses at a place, by path pattern, when you don't give one.
+- A plugin's `ctx.port_forward` is listed by `tunnels` while it runs, held by `plugin NAME`, and its local port can't be taken by another tunnel.
 - `tunnels`: the tunnels bcome holds, with their status; `tunnels stop N|all` and `tunnels restart N`; `-o json|yaml`. A tunnel to a service reconnects by itself when its pod goes; `tunnels restart` moves a tunnel whose pod has gone to another pod of the same workload.
 - `events -o json|yaml` and `env -o json|yaml`: the same as the tables, as data. Each event carries the bcome path of the object it is about.
 - `ls -o json|yaml` adds bcome's view to each object, under `bcome`: its path, and its status as data (`text`, `health`, `reason`, `since`). Kubernetes' fields are unchanged.

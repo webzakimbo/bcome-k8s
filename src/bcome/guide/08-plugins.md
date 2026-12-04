@@ -141,7 +141,7 @@ def flag(ctx):
 | `ctx.attach(args, namespace=None)` | run kubectl on the terminal until it exits (`exec -it`, `logs -f`, `run -it`) and return its exit code. Ctrl-C goes to kubectl, not to bcome |
 | `ctx.aws(args, parse=True)` | run the aws CLI with this environment's `profile` and `region` from `networks.yml`. Returns parsed JSON (adds `--output json`), or the trimmed text with `parse=False`. Expired sessions get the same `login` hint as kubectl |
 | `ctx.service(name=None)` | a Service in this namespace; without a name, the service (or app) you are on |
-| `ctx.port_forward(target, remote_port, local_port=None)` | `with` block that opens `kubectl port-forward`, yields the local port, and always closes the tunnel. `target` is `"service/x"`, `"pod/x"` or `"deployment/x"` |
+| `ctx.port_forward(target, remote_port, local_port=None)` | `with` block that opens `kubectl port-forward`, yields the local port, and always closes the tunnel. `target` is `"service/x"`, `"pod/x"` or `"deployment/x"`. While the block runs the tunnel is listed by `tunnels` as held by `plugin NAME`, and its port can't be taken by another tunnel; a `local_port` bcome already holds raises a `UsageError`. Without `local_port`, a free port is picked |
 | `ctx.http(port, method, path, query=None, headers=None, body=None, timeout=60.0)` | an HTTP request to `localhost:port`. A dict or list `body` is sent as JSON. Returns a response with `.status`, `.reason`, `.headers`, `.text`, `.json()` and `.elapsed_ms`; a failed connection is status 0, never an exception |
 
 **Output**

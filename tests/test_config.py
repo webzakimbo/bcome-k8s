@@ -223,3 +223,24 @@ class TestNewToolSettingsFile:
         path = write(tmp_path / "bcome-eks.yml", "protected: prod\n")
         with pytest.raises(ConfigError, match="'protected' must be a list"):
             load_settings(path)
+
+
+class TestTunnelPorts:
+    def write(self, tmp_path: Path, text: str) -> Path:
+        path = tmp_path / "bcome-eks.yml"
+        path.write_text(text)
+        return path
+
+    def test_patterns_to_local_ports(self, tmp_path: Path) -> None:
+        settings = load_settings(self.write(tmp_path, "tunnel_ports:\n  '*/shop/svc/checkout': 18080\n"))
+        assert settings.tunnel_ports == (("/*/shop/svc/checkout", 18080),)
+
+    def test_default_is_none(self, tmp_path: Path) -> None:
+        assert load_settings(self.write(tmp_path, "{}\n")).tunnel_ports == ()
+
+    @pytest.mark.parametrize("body", ["tunnel_ports: [1, 2]\n", "tunnel_ports:\n  x: 'a'\n",
+                                      "tunnel_ports:\n  x: 70000\n", "tunnel_ports:\n  x: true\n"])
+    def test_must_map_paths_to_ports(self, tmp_path: Path, body: str) -> None:
+        with pytest.raises(ConfigError, match="tunnel_ports"):
+            load_settings(self.write(tmp_path, body))
+

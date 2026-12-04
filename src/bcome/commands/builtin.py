@@ -989,10 +989,19 @@ def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
     for line in skipped:
         session.report(render.info(f"Skipped {line}"))
     given_local, given_remote = (ports.split(":") if ":" in ports else (ports, ports)) if ports else (None, None)
-    opened, last_local = [], None
+    opened, last_local, places = [], None, set()
     for target, path, r in found:
         remote = int(given_remote or _default_port(r))
-        local = int(given_local or remote) if last_local is None else session.tunnels.next_free(last_local + 1)
+        fixed = None
+        if not ports:  # a port in tunnel_ports for this pod, or for the place its tunnels start from
+            fixed = _fixed_port(session, path) or (None if target.path in places else _fixed_port(session, target.path))
+        places.add(target.path)
+        if fixed is not None:
+            local = fixed
+        elif last_local is None:
+            local = int(given_local or remote)
+        else:
+            local = session.tunnels.next_free(last_local + 1)
         last_local = local
         owner = _tunnel_owner(target, r)
         try:
@@ -1014,6 +1023,12 @@ def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
     down = session.tunnels.hold(opened)
     if down:
         raise KubectlError(down, hint=next((t.detail for t in opened if t.detail), "kubectl port-forward exited"))
+
+
+def _fixed_port(session: Session, path: str) -> int | None:
+    """The local port `tunnel_ports` in bcome-eks.yml gives this path, if any: the first pattern that matches."""
+    return next((port for pattern, port in session.root.project.settings.tunnel_ports
+                 if covers([pattern], path) == "selected"), None)
 
 
 def _tunnel_owner(target: Node, r: Resource) -> str:
@@ -1050,6 +1065,12 @@ def _restart_tunnel(session: Session, tunnel: Tunnel) -> None:
     session.tunnels.restart(tunnel)
 
 
+def _tunnel_numbers(session: Session, node: Node, words: list[str]) -> list[str]:
+    """Completion for `tunnels stop|restart`: the tunnels you hold, and `all` for stop."""
+    held = [str(t.id) for t in session.tunnels.all() if t.held_by == "you"]
+    return held + (["all"] if words[:1] == ["stop"] else [])
+
+
 def cmd_tunnels(session: Session, node: Node, args: dict[str, Any]) -> None:
     """List the tunnels bcome holds, or stop or restart them."""
     tunnels = session.tunnels
@@ -1060,10 +1081,17 @@ def cmd_tunnels(session: Session, node: Node, args: dict[str, Any]) -> None:
             raise UsageError(f"Which tunnel? tunnels {action} NUMBER" + (" or all" if action == "stop" else ""),
                              hint="`tunnels` lists them with their numbers.")
         if action == "stop" and which == "all":
-            stopped = tunnels.stop_all()
+            stopped = 0
+            for held_tunnel in tunnels.all():
+                if held_tunnel.held_by == "you":
+                    tunnels.stop(held_tunnel)
+                    stopped += 1
             session.out(render.success(f"Stopped {stopped} tunnel{'s' if stopped != 1 else ''}."))
             return
         tunnel = tunnels.get(which)
+        if tunnel.held_by != "you":
+            raise UsageError(f"Tunnel {tunnel.id} is held by {tunnel.held_by}",
+                             hint="It closes when that command ends.")
         if action == "stop":
             tunnels.stop(tunnel)
             session.out(render.success(f"Stopped tunnel {tunnel.id}: {tunnel.address}."))
@@ -1322,9 +1350,10 @@ def build_table() -> CommandTable:
             prepare=_tunnel_prepare, where="a pod, container, service, workload or app", many="together"),
         Command("tunnels", "List the tunnels bcome holds, or stop or restart them", "Interact", cmd_tunnels, (
             Param("action", "stop or restart", positional=True, optional=True, choices=("stop", "restart")),
-            Param("which", "A tunnel's number, or all (with stop)", positional=True, optional=True),
+            Param("which", "A tunnel's number, or all (with stop)", positional=True, optional=True,
+                  completes=_tunnel_numbers),
             OUTPUT,
-        ), many="ignore"),
+        ), many="ignore", note="Tunnels belong to the bcome process that opened them: use this in the bcome shell."),
         Command("k", "Open a kubectl shell for this cluster and namespace, or run one kubectl command",
                 "Interact", cmd_k,
                 (Param("args", "A kubectl command, passed on as typed; leave out to open the kubectl shell",

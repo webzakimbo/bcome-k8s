@@ -70,6 +70,13 @@ class TestCompleter:
     def test_command_prefix(self, h: Harness) -> None:
         assert completions(h, "tr") == ["tree"]
 
+    def test_tunnels_completes_actions_then_the_tunnels_held(self, h: Harness) -> None:
+        h.session.holds_tunnels = True
+        h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        assert completions(h, "tunnels ") == ["stop", "restart"]
+        assert completions(h, "tunnels stop ") == ["1", "all"]
+        assert completions(h, "tunnels restart ") == ["1"]
+
     def test_path_argument(self, h: Harness) -> None:
         assert completions(h, "cd pr") == ["prod/"]
         assert completions(h, "ls prod/s") == ["prod/shop/"]

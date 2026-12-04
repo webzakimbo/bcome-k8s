@@ -530,6 +530,36 @@ class TestTunnels:
         out = held.run("tunnels restart 1")
         assert "checkout-abc is gone" in out and "no other pod" in out
 
+    def test_a_plugins_tunnel_is_listed_but_not_stopped_from_here(self, held: Harness) -> None:
+        held.session.tunnels.record("service/db", "/prod/shop/app/payments", "shop", 5432, 15432, "plugin rds")
+        assert "plugin rds" in held.run("tunnels")
+        assert "held by plugin rds" in held.run("tunnels stop 1")
+        assert "Stopped 0 tunnels" in held.run("tunnels stop all") and len(held.session.tunnels) == 1
+
+    def fixed(self, project_dir: Path, ports: str) -> Harness:
+        (project_dir / "bcome" / "bcome-eks.yml").write_text(f"tunnel_ports:\n{ports}")
+        h = Harness(project_dir, cluster_backend())
+        h.session.holds_tunnels = True
+        return h
+
+    def test_a_fixed_local_port_from_the_settings(self, project_dir: Path) -> None:
+        h = self.fixed(project_dir, "  '*/shop/svc/checkout': 18080\n")
+        h.run("tunnel prod/shop/svc/checkout")
+        assert h.spawned[-1][0][-1] == "18080:8080"
+
+    def test_ports_given_on_the_command_line_win(self, project_dir: Path) -> None:
+        h = self.fixed(project_dir, "  '*/shop/svc/checkout': 18080\n")
+        h.run("tunnel prod/shop/svc/checkout 9000:8080")
+        assert h.spawned[-1][0][-1] == "9000:8080"
+
+    def test_a_fixed_port_for_a_workload_starts_its_pods(self, project_dir: Path) -> None:
+        h = self.fixed(project_dir, "  prod/shop/deploy/checkout: 19000\n")
+        h.backend.namespaces["shop"].append(f.pod("checkout-ghi", labels={"app": "checkout"}))
+        h.backend.namespaces["shop"][1]["spec"]["containers"][0]["ports"] = [{"containerPort": 8080}]
+        h.backend.namespaces["shop"][-1]["spec"]["containers"][0]["ports"] = [{"containerPort": 8080}]
+        h.run("tunnel prod/shop/deploy/checkout")
+        assert [a[0][2] for a in h.spawned] == ["19000:8080", "19001:8080"]
+
     def test_one_shot_stays_in_the_foreground_until_ctrl_c(self, h: Harness) -> None:
         out = h.run("tunnel prod/shop/svc/checkout 9000:8080")
         assert "Forwarding localhost:9000 → service/checkout:8080" in out and "Ctrl-C to stop" in out

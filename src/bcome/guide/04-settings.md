@@ -13,6 +13,9 @@ request_timeout: 20s
 default_region: eu-west-1
 protected: [prod]
 app_labels: [app.kubernetes.io/name, app]
+tunnel_ports:
+  "*/store/svc/catalog-api": 18080    # the same local port in every environment
+  prod/store/deploy/orders: 19000     # its pods get 19000, 19001, …
 ```
 
 ## Keys
@@ -27,8 +30,9 @@ app_labels: [app.kubernetes.io/name, app]
 | `request_timeout` | `15s` | kubectl `--request-timeout` for reads. Interactive commands (`logs -f`, `shell`, `tunnel`) have no timeout |
 | `protected` | `[]` | cluster names (or `parent:child` keys) to treat as `protected: true`. Each must exist in `networks.yml` |
 | `app_labels` | `[app.kubernetes.io/name, app, k8s-app]` | label keys that group resources into apps, in order of preference. See [Navigation](05-navigation.md#apps) |
+| `tunnel_ports` | none | the local port `tunnel` uses at a place, when you don't give `PORTS`: path patterns from the top, as `workon` takes them (`*` matches within one segment), to port numbers. The first pattern that matches wins. For a workload or an app, its first pod gets the port and the rest count up from it. Ports you type always win |
 
-All values except `protected` and `app_labels` are strings; those two are lists of strings.
+`protected` and `app_labels` are lists of strings, and `tunnel_ports` maps paths to numbers; the rest are strings.
 
 ## Protected environments
 

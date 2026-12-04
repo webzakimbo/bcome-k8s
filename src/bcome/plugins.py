@@ -140,7 +140,7 @@ def command(
 
     def decorator(fn: Callable[[Ctx], None]) -> Callable[[Ctx], None]:
         def handler(session: Any, node: Node, args: dict[str, Any]) -> None:
-            fn(Ctx(session, node, args))
+            fn(Ctx(session, node, args, command=name))
         doc = (fn.__doc__ or "").strip().splitlines()
         _PENDING.append(Command(
             name, summary or (doc[0] if doc else ""), group, handler,
@@ -183,8 +183,9 @@ def load_plugins(directory: Path, table: CommandTable) -> list[ConfigError]:
 class Ctx:
     """What a plugin command gets: where it runs, its arguments, and helpers to talk to the cluster."""
 
-    def __init__(self, session: Any, node: Node, args: dict[str, Any]) -> None:
+    def __init__(self, session: Any, node: Node, args: dict[str, Any], command: str = "") -> None:
         self.session = session
+        self.command = command  # the plugin command's name, for what it holds ("held by plugin NAME")
         self.node = node
         self.args = args
         self.values: dict[str, str] = {}
@@ -319,9 +320,17 @@ class Ctx:
 
     @contextmanager
     def port_forward(self, target: str, remote_port: int, local_port: int | None = None) -> Iterator[int]:
+        tunnels = self.session.tunnels
+        if local_port is not None:
+            tunnels.ensure_unheld(local_port)
         with port_forward(self.backend, self.namespace, target, remote_port, local_port=local_port) as port:
+            held = tunnels.record(target, self.node.path, self.namespace, remote_port, port,
+                                  f"plugin {self.command}" if self.command else "a plugin")
             self.info(f"Tunnel localhost:{port} → {target}:{remote_port}")
-            yield port
+            try:
+                yield port
+            finally:
+                tunnels.forget(held)
 
     def http(
         self,
