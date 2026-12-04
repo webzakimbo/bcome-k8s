@@ -137,6 +137,16 @@ def _changes_nothing(token: str) -> bool:
     return token.startswith("--dry-run=") and token != "--dry-run=none"
 
 
+_TTY_FLAGS = frozenset({"-i", "-t", "-it", "-ti", "--stdin", "--tty", "--stdin=true", "--tty=true"})
+
+
+def kubectl_wants_terminal(argv: list[str]) -> bool:
+    """Whether a kubectl line needs a keyboard and screen of its own: an editor, or a TTY for a pod."""
+    own = argv[:argv.index("--")] if "--" in argv else argv
+    words = command_words(own)
+    return bool(words) and (words[0] in ("edit", "attach") or any(token in _TTY_FLAGS for token in own))
+
+
 def split_pipe(line: str) -> tuple[str, str | None]:
     """Split at the first `|` that is not quoted or escaped: (kubectl's part, the local pipeline or None)."""
     quote = ""
@@ -170,6 +180,7 @@ class Tool:
     candidates: Callable[[Session, list[str], str], list[str]]
     example: str
     piped_example: str
+    wants_terminal: Callable[[list[str]], bool] = lambda argv: False  # a line that needs a TTY (`ui` steps aside)
 
 
 def run_tool(session: Session, node: Node, tool: Tool, argv: list[str], pipeline: str | None = None) -> None:
@@ -194,7 +205,7 @@ def run_tool_shell(session: Session, tool: Tool, read_line: Callable[[], str] | 
             continue
         except EOFError:
             break
-        if not _run_line(session, tool, line.strip()):
+        if not run_tool_line(session, tool, line.strip()):
             break
 
 
@@ -206,8 +217,8 @@ def _reader(session: Session, tool: Tool) -> Callable[[], str]:
     return lambda: session.ask("")
 
 
-def _run_line(session: Session, tool: Tool, line: str) -> bool:
-    """Run one typed line; False to leave the shell."""
+def run_tool_line(session: Session, tool: Tool, line: str) -> bool:
+    """Run one line typed in a tool shell (or `ui`'s pane for it); False to leave."""
     if line in _LEAVE:
         return False
     if line.startswith("\\"):
@@ -266,7 +277,7 @@ def _tool_line(session: Session, tool: Tool, line: str) -> None:
         session.report(render.hint(f"{argv[0]} is a bcome command. From this shell, type \\{argv[0]}"))
 
 
-def _scope(node: Node, tool: Tool) -> tuple[str, str]:
+def tool_scope(node: Node, tool: Tool) -> tuple[str, str]:
     """(path, description) of what a tool is scoped to at a node."""
     cluster = node.cluster_node
     assert cluster is not None
@@ -279,7 +290,7 @@ def _scope(node: Node, tool: Tool) -> tuple[str, str]:
 
 def _banner(session: Session, tool: Tool) -> list[RenderableType]:
     """What is shown on entering the shell: its scope, and how to get help and out."""
-    path, where = _scope(session.cwd, tool)
+    path, where = tool_scope(session.cwd, tool)
     lines = [f"    Each line runs as {tool.name} {where}."]
     if session.cwd.protected:
         lines.append("    Changes in this protected environment ask for confirmation.")
@@ -289,7 +300,7 @@ def _banner(session: Session, tool: Tool) -> list[RenderableType]:
 
 def _help(session: Session, tool: Tool) -> list[RenderableType]:
     """What `\\?` shows: the scope, and everything that can be typed in the shell."""
-    path, where = _scope(session.cwd, tool)
+    path, where = tool_scope(session.cwd, tool)
     rows = [
         (tool.example, f"any {tool.name} command, without typing {tool.name}"),
         (tool.piped_example, "pipe the output through local commands"),
@@ -376,7 +387,7 @@ def helm_candidates(session: Session, tokens: list[str], current: str) -> list[s
 KUBECTL = Tool(
     name="kubectl", command="k", own_names=("kubectl", "k"), known=frozenset(VERBS),
     changes=changes_cluster, candidates=kubectl_candidates,
-    example="get pods -o wide", piped_example="get pods | grep api",
+    example="get pods -o wide", piped_example="get pods | grep api", wants_terminal=kubectl_wants_terminal,
 )
 HELM = Tool(
     name="helm", command="helm", own_names=("helm",), known=frozenset(HELM_VERBS) | _HELM_READS,

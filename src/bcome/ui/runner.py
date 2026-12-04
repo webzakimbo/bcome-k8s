@@ -11,8 +11,10 @@ import threading
 from dataclasses import dataclass
 from typing import Callable
 
-from bcome.errors import BcomeError
+from bcome.errors import BcomeError, UsageError
+from bcome.toolshell import TOOLS, Tool, run_tool_line, split_pipe
 from bcome.tree import Node
+from bcome.ui import render
 from bcome.ui.theme import make_console
 
 LineFn = Callable[[str], None]
@@ -48,6 +50,24 @@ class _Lines:
             self._partial = ""
 
 
+def tool_line_wants_terminal(tool: Tool, line: str) -> bool:
+    """Whether a line typed in a tool's pane needs the terminal (`-it`, `edit`); never with a pipe."""
+    head, pipeline = split_pipe(line)
+    try:
+        argv = shlex.split(head)
+    except ValueError:
+        return False
+    if argv and argv[0] in tool.own_names:
+        argv = argv[1:]
+    return pipeline is None and tool.wants_terminal(argv)
+
+
+def tool_words(line: str) -> str:
+    """What follows `k`/`kubectl`/`helm` on a `:` line: the line for the tool's pane."""
+    words = line.strip().split(None, 1)
+    return words[1] if len(words) > 1 else ""
+
+
 def needs_terminal(session: object, place: Node, line: str) -> bool:
     """Whether this command line needs the terminal; a line that doesn't parse runs captured, to say why."""
     from bcome.session import Session
@@ -69,9 +89,10 @@ def needs_terminal(session: object, place: Node, line: str) -> bool:
 
 
 def run_captured(session: object, place: Node, line: str, write: LineFn, ask: AskFn, width: int,
-                 stop: threading.Event | None = None) -> Outcome:
+                 stop: threading.Event | None = None, tool: Tool | None = None) -> Outcome:
     """Run one command line at `place`, its output and errors as lines to `write`, prompts through `ask`.
-    Setting `stop` ends what it streams (`ctrl+c` in `ui`)."""
+    Setting `stop` ends what it streams (`ctrl+c` in `ui`). With `tool`, the line is one typed in that
+    tool's pane, under the tool shell's rules (`\\` for bcome, pipes, confirmations; D57)."""
     from bcome.session import Session
     assert isinstance(session, Session)
     lines = _Lines(write)
@@ -82,7 +103,7 @@ def run_captured(session: object, place: Node, line: str, write: LineFn, ask: As
     session.ask, session.captured, session.holds_tunnels, session.stop = ask, True, True, stop
     session.cwd = place
     try:
-        going_on = session.run_line(line)
+        going_on = _run(session, line, tool)
         after = session.cwd
     finally:
         lines.close()
@@ -91,14 +112,27 @@ def run_captured(session: object, place: Node, line: str, write: LineFn, ask: As
     return Outcome(after, session.last_exit, leave=not going_on)
 
 
-def run_in_terminal(session: object, place: Node, line: str) -> Outcome:
+def _run(session: object, line: str, tool: Tool | None) -> bool:
+    from bcome.session import Session
+    assert isinstance(session, Session)
+    if tool is None:
+        return session.run_line(line)
+    if session.cwd.cluster_node is None:
+        session.report(render.error(UsageError(f"No cluster here for {tool.name}",
+                                               hint="Go into an environment first.")))
+        session.last_exit = 1
+        return True
+    return run_tool_line(session, tool, line)
+
+
+def run_in_terminal(session: object, place: Node, line: str, tool: Tool | None = None) -> Outcome:
     """Run one command line at `place` on the terminal, as the shell does; the page has stepped aside."""
     from bcome.session import Session
     assert isinstance(session, Session)
     saved = (session.cwd, session.previous)
     session.cwd = place
     try:
-        going_on = session.run_line(line)
+        going_on = _run(session, line, tool)
         after = session.cwd
     finally:
         session.cwd, session.previous = saved
@@ -125,13 +159,17 @@ def _parsed(session: object, place: Node, line: str) -> tuple[object, dict] | No
 
 
 def surface_for(session: object, place: Node, line: str) -> str:
-    """Where `ui` runs a line (D56): "logs" (the logs pane, following), "terminal", or "output"."""
+    """Where `ui` runs a line (D56, D57): "logs" (the logs pane, following), "kubectl" or "helm" (that tool's
+    pane), "terminal", or "output"."""
     parsed = _parsed(session, place, line)
     if parsed is None:
         return "output"
     command, args = parsed
     if command.name == "logs" and not args.get("no_follow"):  # type: ignore[attr-defined]
         return "logs"
+    tool = TOOLS.get(command.name)  # type: ignore[attr-defined]
+    if tool is not None:  # the tool's pane, unless the line wants a TTY
+        return "terminal" if tool.wants_terminal(args.get("args") or []) else tool.name
     return "terminal" if command.needs_terminal(args) else "output"  # type: ignore[attr-defined]
 
 

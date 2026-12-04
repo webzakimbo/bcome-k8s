@@ -30,6 +30,7 @@ KEYS: tuple[Key, ...] = (
     Key(":", "type a command to run here, as in the shell", "command", ("colon",), "command_line",
         mouse="click a command in the bar"),
     Key("o", "show or hide the output pane", "output", ("o",), "output"),
+    Key("k", "open the kubectl pane, or go to its prompt (`\\q` there closes it)", "kubectl", ("k",), "kubectl"),
     Key("ctrl+c", "stop the command running into the output pane (what it streams)", "stop", ("ctrl+c",), "stop",
         bar=False),
     Key("p", "pause or resume the logs pane; what arrives meanwhile is counted, then shown", "pause logs", ("p",),

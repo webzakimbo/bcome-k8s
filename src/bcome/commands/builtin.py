@@ -1928,7 +1928,8 @@ def build_table() -> CommandTable:
                 "Interact", cmd_k,
                 (Param("args", "A kubectl command, passed on as typed; leave out to open the kubectl shell",
                        positional=True, rest=True, optional=True),),
-                aliases=("kubectl",), applies=in_cluster, verbatim=True, where="inside a cluster", terminal=True,
+                aliases=("kubectl",), applies=in_cluster, verbatim=True, where="inside a cluster",
+                terminal=lambda args: KUBECTL.wants_terminal(args["args"] or []),
                 many=_tool_many, per="namespace", changes=lambda args: KUBECTL.changes(args["args"]),
                 selection_note="with a kubectl command, runs it once for each selected namespace; "
                                "the kubectl shell is refused",
@@ -1937,7 +1938,7 @@ def build_table() -> CommandTable:
                 "Interact", cmd_helm,
                 (Param("args", "A helm command, passed on as typed; leave out to open the Helm shell",
                        positional=True, rest=True, optional=True),),
-                applies=in_cluster, verbatim=True, where="inside a cluster", terminal=True,
+                applies=in_cluster, verbatim=True, where="inside a cluster",
                 many=_tool_many, per="namespace", changes=lambda args: HELM.changes(args["args"]),
                 selection_note="with a helm command, runs it once for each selected namespace; "
                                "the Helm shell is refused",

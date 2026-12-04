@@ -227,7 +227,7 @@ class TestRunningCommands:
             return [asked, output_of(app)]
         (asked, text), _, _ = drive(h, "/prod/shop/deploy/checkout", steps)
         assert "PROTECTED" in asked and "exit status" not in text
-        assert h.backend.stream_calls[-1][0] == [["rollout", "restart", "deployment/checkout"]]
+        assert h.backend.captured_calls[-1][1] == ["rollout", "restart", "deployment/checkout"]
 
     def test_esc_in_the_dialog_changes_nothing(self, h: Harness) -> None:
         async def steps(app: NodePage, pilot: Any) -> str:
@@ -240,7 +240,7 @@ class TestRunningCommands:
             await settle(pilot, app)
             return output_of(app)
         text, _, _ = drive(h, "/prod/shop/deploy/checkout", steps)
-        assert "Not confirmed" in text and not h.backend.stream_calls
+        assert "Not confirmed" in text and not h.backend.captured_calls
 
     def test_a_command_that_needs_the_terminal_steps_aside(self, h: Harness,
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
@@ -253,11 +253,11 @@ class TestRunningCommands:
 
         async def steps(app: NodePage, pilot: Any) -> str:
             monkeypatch.setattr(app, "suspend", contextlib.nullcontext)
-            app.run_line("k get pods")
+            app.run_line("k exec -it checkout-abc -- sh")
             await settle(pilot, app)
             return output_of(app)
         text, _, _ = drive(h, "/prod/shop", steps)
-        assert ran == ["k get pods"] and "ran in the terminal" in text
+        assert ran == ["k exec -it checkout-abc -- sh"] and "ran in the terminal" in text
 
     def test_exit_leaves(self, h: Harness) -> None:
         async def steps(app: NodePage, pilot: Any) -> bool:
@@ -385,7 +385,13 @@ def blocking_stream_for(app: NodePage) -> list[Any]:
     return stops
 
 
-EFFECTS = {"p": _pause_logs, "x": _close_logs, "ctrl+c": _stop, "r": _refresh, "↑ ↓": _move, "enter": _enter, "esc": _esc, "-": _back, ":": _colon, "o": _output, "t": _theme,
+async def _kubectl(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("k")
+    await pilot.pause(0.2)
+    return app.query_one("#tool-pane").has_class("shown") and app.focused is app.query_one("#tool-line")
+
+
+EFFECTS = {"k": _kubectl, "p": _pause_logs, "x": _close_logs, "ctrl+c": _stop, "r": _refresh, "↑ ↓": _move, "enter": _enter, "esc": _esc, "-": _back, ":": _colon, "o": _output, "t": _theme,
            "?": _keys, "q": _leave}
 
 
@@ -469,7 +475,7 @@ class TestHeader:
             h.backend.namespaces["shop"] = [o for o in h.backend.namespaces["shop"]
                                             if o["metadata"]["name"] != "checkout-abc"]
             await pilot.press("r")
-            await pilot.pause(0.4)
+            await until(pilot, lambda: app.place.path != "/prod/shop/po/checkout-abc")
             return app.place.path
         place, _, _ = drive(h, "/prod/shop/po/checkout-abc", steps)
         assert place == "/prod/shop/po"
@@ -600,7 +606,7 @@ class TestLogsPane:
         from bcome.ui import fullscreen
 
         def run_captured(session: Any, place: Any, line: str, write: Any, ask: Any, width: int,
-                         stop: Any = None) -> Any:
+                         stop: Any = None, tool: Any = None) -> Any:
             write("streaming")
             stop.wait(10)
             return fullscreen.Outcome(place, 0)
@@ -615,3 +621,149 @@ class TestLogsPane:
         monkeypatch.setattr(fullscreen, "surface_for", lambda session, place, line: "output")
         (running, text), _, _ = drive(h, "/prod/shop", steps)
         assert running is None and "stopped" in text
+
+
+def tool_text(app: NodePage) -> str:
+    from textual.widgets import RichLog
+    return "\n".join(strip.text for strip in app.query_one("#tool-out", RichLog).lines)
+
+
+async def type_in(pilot: Any, text: str) -> None:
+    for char in text:
+        await pilot.press({" ": "space", "\\": "backslash", "-": "minus", "|": "vertical_line"}.get(char, char))
+
+
+class TestToolPane:
+    """`k` and `helm` in `ui`: a pane with its own prompt, scoped to where the page is (D57)."""
+
+    def test_k_opens_the_kubectl_pane_at_its_prompt(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.run_line("k")
+            await pilot.pause(0.2)
+            return [app.query_one("#tool-pane").has_class("shown"), app.focused is app.query_one("#tool-line"),
+                    text_of(app, "#tool-title")]
+        (shown, focused, title), _, _ = drive(h, "/prod/shop/deploy", steps)
+        assert shown and focused and "KUBECTL" in title and "namespace shop" in title
+
+    def test_a_line_runs_in_the_namespace_into_the_pane(self, h: Harness) -> None:
+        h.backend.captured_lines = ["NAME          READY", "checkout-abc  1/1"]
+
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("k")
+            await pilot.pause(0.2)
+            await type_in(pilot, "get pods")
+            await pilot.press("enter")
+            await settle(pilot, app)
+            return tool_text(app)
+        text, _, _ = drive(h, "/prod/shop", steps)
+        assert "❯ get pods" in text and "checkout-abc  1/1" in text
+        assert h.backend.captured_calls == [("kubectl", ["get", "pods"], "shop", None)]
+
+    def test_colon_k_with_a_command_opens_and_runs_it(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("k get pods | grep api")
+            await settle(pilot, app)
+            return tool_text(app)
+        text, _, _ = drive(h, "/prod/shop", steps)
+        assert "❯ get pods | grep api" in text and h.backend.captured_calls[-1][3] == "grep api"
+
+    def test_helm_has_its_own_pane(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("helm list")
+            await settle(pilot, app)
+            return text_of(app, "#tool-title")
+        title, _, _ = drive(h, "/prod/shop", steps)
+        assert "HELM" in title and h.backend.captured_calls[-1][:2] == ("helm", ["list"])
+
+    def test_the_scope_follows_the_page(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[str]:
+            app.run_line("k")
+            await pilot.pause(0.2)
+            await pilot.press("escape")  # back to the list; the pane stays
+            await pilot.press("escape")  # up to the environment
+            await pilot.pause(0.3)
+            app.submit_tool_line("get ns")
+            await settle(pilot, app)
+            return [app.place.path, text_of(app, "#tool-title")]
+        (place, title), _, _ = drive(h, "/prod/shop", steps)
+        assert place == "/prod" and "no namespace" in title
+        assert h.backend.captured_calls[-1] == ("kubectl", ["get", "ns"], None, None)
+
+    def test_backslash_cd_moves_the_page_and_backslash_q_closes(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            app.run_line("k")
+            await pilot.pause(0.2)
+            app.submit_tool_line("\\cd deploy")
+            await settle(pilot, app)
+            moved = app.place.path
+            app.submit_tool_line("\\q")
+            await settle(pilot, app)
+            return [moved, app.query_one("#tool-pane").has_class("shown"), app.is_running]
+        (moved, shown, running), _, _ = drive(h, "/prod/shop", steps)
+        assert moved == "/prod/shop/deploy" and not shown and running
+
+    def test_up_recalls_what_was_typed(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("k")
+            await pilot.pause(0.2)
+            app.submit_tool_line("get pods")
+            await settle(pilot, app)
+            app.query_one("#tool-line").focus()
+            await pilot.press("up")
+            return app.query_one("#tool-line").value
+        value, _, _ = drive(h, "/prod/shop", steps)
+        assert value == "get pods"
+
+    def test_a_line_that_wants_a_tty_steps_aside(self, h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+        import contextlib
+        from bcome.ui import fullscreen
+        ran: list[Any] = []
+        monkeypatch.setattr(fullscreen, "run_in_terminal",
+                            lambda session, place, line, tool=None: ran.append((line, tool.name)) or
+                            fullscreen.Outcome(place, 0))
+        monkeypatch.setattr("builtins.input", lambda prompt="": "")
+
+        async def steps(app: NodePage, pilot: Any) -> str:
+            monkeypatch.setattr(app, "suspend", contextlib.nullcontext)
+            app.run_line("k")
+            await pilot.pause(0.2)
+            app.submit_tool_line("exec -it checkout-abc -- sh")
+            await settle(pilot, app)
+            return tool_text(app)
+        text, _, _ = drive(h, "/prod/shop", steps)
+        assert ran == [("exec -it checkout-abc -- sh", "kubectl")] and "ran in the terminal" in text
+
+    def test_completion_suggests_kubectl_words(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            app.run_line("k")
+            await pilot.pause(0.2)
+            await type_in(pilot, "get deploy che")
+            await pilot.pause(0.5)
+            return app.query_one("#tool-line")._suggestion
+        suggestion, _, _ = drive(h, "/prod/shop", steps)
+        assert suggestion == "get deploy checkout"
+
+    def test_no_cluster_here(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[str]:
+            app.run_line("k")
+            await pilot.pause(0.2)
+            app.open_tool("kubectl")
+            app.submit_tool_line("get pods")
+            await settle(pilot, app)
+            return [text_of(app, "#tool-title"), tool_text(app)]
+        (title, text), _, _ = drive(h, "/", steps)
+        assert "no cluster here" in title and "No cluster here" in text and not h.backend.captured_calls
+
+    def test_the_prompt_keeps_the_cursor_between_lines(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await pilot.press("k")
+            await pilot.pause(0.2)
+            await type_in(pilot, "get pods")
+            await pilot.press("enter")
+            await settle(pilot, app)
+            await type_in(pilot, "get svc")
+            await pilot.press("enter")
+            await settle(pilot, app)
+            return [app.focused is app.query_one("#tool-line"), app.theme, h.backend.captured_calls]
+        (focused, theme, calls), _, _ = drive(h, "/prod/shop", steps)
+        assert focused and theme == "bcome-dark" and [c[1] for c in calls] == [["get", "pods"], ["get", "svc"]]

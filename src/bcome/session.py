@@ -420,11 +420,9 @@ class Session:
         assert cluster is not None
         namespace = node.namespace_node
         scope = namespace.segment if namespace else None
-        if self.captured:
-            if tool != "kubectl" or pipeline is not None:
-                raise UsageError("This needs the terminal", hint="Run it in the bcome shell.")
-            code = cluster.backend.stream([argv], lambda i, text: self.out_raw(text), namespace=scope,
-                                          stop=self.stop)[0]
+        if self.captured:  # `ui`: the output comes back as lines for a pane (D54, D57)
+            code = cluster.backend.captured(tool, argv, self.out_raw, namespace=scope, pipeline=pipeline,
+                                            stop=self.stop)
             self.last_exit = code
             if code != 0:
                 self.report(render.warning(f"{tool} exited with status {code}"))

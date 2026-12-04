@@ -274,10 +274,7 @@ class Kubectl:
         Returns (helm's exit code, the pipeline's exit code, 0 without one).
         """
         self.ensure_registered()
-        argv = [self.settings.helm_bin, "--kubeconfig", str(self.settings.kubeconfig), "--kube-context", self.context]
-        if namespace:
-            argv += ["--namespace", namespace]
-        argv += list(args)
+        argv = self._helm_argv(args, namespace)
         log.debug("$ %s%s", shlex.join(argv), f" | {pipeline}" if pipeline else "")
         try:
             return (self._call(argv), 0) if pipeline is None else self._pipe(argv, pipeline)
@@ -286,6 +283,29 @@ class Kubectl:
                 f"'{argv[0]}' not found on PATH",
                 hint="Install Helm 3, or set helm_bin in bcome/bcome-eks.yml.",
             ) from None
+
+    def _helm_argv(self, args: list[str], namespace: str | None) -> list[str]:
+        argv = [self.settings.helm_bin, "--kubeconfig", str(self.settings.kubeconfig), "--kube-context", self.context]
+        if namespace:
+            argv += ["--namespace", namespace]
+        return argv + list(args)
+
+    def captured(self, tool: str, args: list[str], on_line: Callable[[str], None], namespace: str | None = None,
+                 pipeline: str | None = None, stop: threading.Event | None = None) -> int:
+        """Run kubectl or helm with its output (and errors) handed over line by line instead of drawn on the
+        terminal: `ui`'s panes (D57). A pipeline runs through the local shell, as in the tool shells.
+        Returns the exit code: the pipeline's last command's when there is one."""
+        self.ensure_registered()
+        argv = self._helm_argv(args, namespace) if tool == "helm" else self.argv(args, namespace=namespace,
+                                                                                  timeout=False)
+        if pipeline is not None:
+            argv = ["/bin/sh", "-c", f"{shlex.join(argv)} | {pipeline}"]
+        log.debug("$ %s", shlex.join(argv))
+        try:
+            return self._streams([argv], lambda index, line: on_line(line), stop=stop)[0]
+        except FileNotFoundError:
+            raise ConfigError(f"'{argv[0]}' not found on PATH",
+                              hint=f"Install it, or set {tool}_bin in bcome/bcome-eks.yml.") from None
 
     def spawn(self, args: list[str], namespace: str | None = None) -> Any:
         """Start a long-running kubectl (e.g. port-forward) in the background; stderr is kept for errors."""

@@ -75,6 +75,8 @@ class FakeBackend:
         self.piped_calls: list[tuple[list[str], str, str | None]] = []
         self.helm_calls: list[tuple[list[str], str | None, str | None]] = []
         self.stream_calls: list[tuple[list[list[str]], str | None]] = []
+        self.captured_calls: list[tuple[str, list[str], str | None, str | None]] = []
+        self.captured_lines: list[str] = []
         self.stream_lines: dict[str, list[str]] = {}
         self.aws_calls: list[list[str]] = []
         self.aws_results: dict[str, Any] = {}
@@ -144,6 +146,15 @@ class FakeBackend:
             for line in self.stream_lines.get(args[1] if len(args) > 1 else "", []):
                 on_line(index, line)
         return [self.exit_code] * len(arg_lists)
+
+    def captured(self, tool: str, args: list[str], on_line: Callable[[str], None], namespace: str | None = None,
+                 pipeline: str | None = None, stop: Any = None) -> int:
+        """kubectl or helm with its output as lines (`ui`'s panes): records (tool, args, namespace, pipeline)
+        and plays back `captured_lines`."""
+        self.captured_calls.append((tool, list(args), namespace, pipeline))
+        for line in self.captured_lines:
+            on_line(line)
+        return self.pipe_exit_code if pipeline else self.exit_code
 
     def argv(self, args: list[str], namespace: str | None = None, timeout: bool = True) -> list[str]:
         return ["kubectl", *(["-n", namespace] if namespace else []), *args]

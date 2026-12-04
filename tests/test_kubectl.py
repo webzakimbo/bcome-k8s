@@ -463,6 +463,38 @@ class TestStreams:
         assert seen == [event]
 
 
+class TestCaptured:
+    """kubectl or helm with its output as lines, for `ui`'s panes (D57): pipes included, stoppable."""
+
+    def run(self, tmp_path: Path, tool: str, args: list[str], pipeline: str | None = None,
+            namespace: str | None = "shop") -> tuple[int, list[list[str]], list[str]]:
+        seen: list[list[str]] = []
+
+        def streams(argvs: list[list[str]], on_line: Any, stop: Any = None) -> list[int]:
+            seen.extend(argvs)
+            on_line(0, "NAME  READY")
+            return [3]
+        lines: list[str] = []
+        kubectl = make(FakeRun((0, CONTEXT, "")), tmp_path, streams=streams)
+        code = kubectl.captured(tool, args, lines.append, namespace=namespace, pipeline=pipeline)
+        return code, seen, lines
+
+    def test_kubectl(self, tmp_path: Path) -> None:
+        code, (argv,), lines = self.run(tmp_path, "kubectl", ["get", "pods"])
+        assert code == 3 and lines == ["NAME  READY"]
+        assert argv[-4:] == ["-n", "shop", "get", "pods"] and "--request-timeout" not in argv
+
+    def test_helm(self, tmp_path: Path) -> None:
+        _, (argv,), _ = self.run(tmp_path, "helm", ["list"])
+        assert argv[0] == "helm" and argv[-3:] == ["--namespace", "shop", "list"] and "--kube-context" in argv
+
+    def test_a_pipe_runs_through_the_local_shell(self, tmp_path: Path) -> None:
+        import shlex
+        _, (argv,), _ = self.run(tmp_path, "kubectl", ["get", "pods", "-l", "app=a b"], pipeline="grep api")
+        assert argv[:2] == ["/bin/sh", "-c"] and argv[2].endswith(" | grep api")
+        assert shlex.split(argv[2].rsplit(" | ", 1)[0])[-4:] == ["get", "pods", "-l", "app=a b"]
+
+
 class TestCancel:
     """Commands that read many environments give up on one that doesn't answer, and kill what it was running."""
 

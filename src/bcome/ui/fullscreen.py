@@ -11,6 +11,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 from rich.style import Style
@@ -19,7 +20,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.suggester import SuggestFromList
+from textual.suggester import SuggestFromList, Suggester
 from textual.theme import Theme
 from textual.widgets import DataTable, Input, RichLog, Static
 
@@ -27,12 +28,15 @@ from bcome.errors import BcomeError
 from bcome.k8s.model import Health, Status
 from bcome.tree import Node
 from bcome.ui.page import KEYS, Row, commands_at, facts_of, needs_words, problems, rows_of
-from bcome.ui.runner import Outcome, follow_logs, run_captured, run_in_terminal, surface_for
+from bcome.toolshell import TOOLS, Tool, tool_scope
+from bcome.ui.runner import (Outcome, follow_logs, run_captured, run_in_terminal, surface_for, tool_line_wants_terminal,
+                             tool_words)
 from bcome.ui.theme import PALETTE, UI_ROLES, terminal_background, ui_theme
 
 GLYPH = {Health.OK: "✓", Health.WARN: "!", Health.BAD: "✗", Health.NEUTRAL: "·"}
 ACCENT = {Health.OK: PALETTE["green"], Health.WARN: PALETTE["yellow"], Health.BAD: PALETTE["red"]}
 
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS.values()}  # "kubectl", "helm"
 LOG_LINES = 5000  # the logs pane keeps this many lines
 LOG_HELD = 20000  # and holds at most this many while paused
 
@@ -53,7 +57,12 @@ DataTable > .datatable--header { background: $page; color: $muted; text-style: b
 #output.shown { display: block; }
 #logs-pane { height: 1fr; display: none; margin-top: 1; }
 #logs-pane.shown { display: block; }
-#logs-title { height: 1; background: $raised; padding: 0 1; }
+#logs-title, #tool-title { height: 1; background: $raised; padding: 0 1; }
+#tool-pane { height: 1fr; display: none; margin-top: 1; }
+#tool-pane.shown { display: block; }
+#tool-out { height: 1fr; background: $page; padding: 0 1; scrollbar-size-vertical: 1; }
+#tool-line { border: tall $border-blurred; background: $page; }
+#tool-line:focus { border: tall $border; }
 #logs { height: 1fr; background: $page; padding: 0 1; scrollbar-size-vertical: 1; }
 #commands { height: auto; background: $raised; padding: 0 2; margin: 1 1 0 1; }
 #line { display: none; margin: 1 1 0 1; border: tall $border; background: $page; }
@@ -76,6 +85,59 @@ class CommandLine(Input):
         self.value = ""
         self.remove_class("shown")
         self.app.query_one(DataTable).focus()
+
+
+class ToolLine(Input):
+    """The kubectl (or Helm) pane's prompt: `esc` goes back to the list, `↑` `↓` recall what was typed."""
+
+    BINDINGS = [Binding("escape", "leave", "back to the list", priority=True),
+                Binding("up", "older", "older", priority=True), Binding("down", "newer", "newer", priority=True)]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.history: list[str] = []
+        self._at = 0
+
+    def remember(self, line: str) -> None:
+        if not self.history or self.history[-1] != line:
+            self.history.append(line)
+        self._at = len(self.history)
+
+    def action_leave(self) -> None:
+        self.app.query_one(DataTable).focus()
+
+    def action_older(self) -> None:
+        if self._at > 0:
+            self._at -= 1
+            self.value = self.history[self._at]
+            self.cursor_position = len(self.value)
+
+    def action_newer(self) -> None:
+        if self._at < len(self.history):
+            self._at += 1
+            self.value = self.history[self._at] if self._at < len(self.history) else ""
+            self.cursor_position = len(self.value)
+
+
+class ToolSuggester(Suggester):
+    """The tool shell's own completion, as a suggestion to accept with `→`; scoped to where the page is."""
+
+    def __init__(self, page: NodePage) -> None:
+        super().__init__(use_cache=False, case_sensitive=True)
+        self.page = page
+
+    async def get_suggestion(self, value: str) -> str | None:
+        tool = self.page.tool
+        if tool is None or not value or self.page.place.cluster_node is None:
+            return None
+        tokens = value.split(" ")
+        current, before = tokens[-1], [t for t in tokens[:-1] if t]
+        try:  # it may read the namespace, so off the event loop
+            found = await asyncio.to_thread(tool.candidates, SimpleNamespace(cwd=self.page.place), before, current)  # type: ignore[arg-type]
+        except BcomeError:
+            return None
+        found = [word for word in found if word != current]
+        return value[:len(value) - len(current)] + found[0] if found else None
 
 
 class AskScreen(ModalScreen[str]):
@@ -134,6 +196,7 @@ class NodePage(App[Node]):
     CSS = CSS
     TITLE = "bcome ui"
     ENABLE_COMMAND_PALETTE = False
+    AUTO_FOCUS = "DataTable"  # not the first Input, hidden until it is wanted
     BINDINGS = [Binding(key, k.action, k.short) for k in KEYS for key in k.keys]  # the contract (page.KEYS)
 
     def __init__(self, session: Any, start: Node, mode: str | None = None, refresh: float | None = None) -> None:
@@ -158,6 +221,7 @@ class NodePage(App[Node]):
         self._log_pods = 0
         self._log_state = ""  # following, paused, ended, stopped, or an error
         self._log_held: list[Text] = []  # what arrived while paused
+        self.tool: Tool | None = None  # the tool whose pane is open: kubectl or helm (D57)
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
         return dict(UI_ROLES["dark"])  # the stylesheet is read before a theme is chosen
@@ -178,6 +242,11 @@ class NodePage(App[Node]):
                     yield Static(id="logs-title")
                     yield RichLog(id="logs", wrap=False, markup=False, highlight=False, auto_scroll=True,
                                   max_lines=LOG_LINES)
+                with Vertical(id="tool-pane"):
+                    yield Static(id="tool-title")
+                    yield RichLog(id="tool-out", wrap=False, markup=False, highlight=False, auto_scroll=True,
+                                  max_lines=LOG_LINES)
+                    yield ToolLine(id="tool-line", suggester=ToolSuggester(self))
         yield Static(id="commands")
         yield CommandLine(id="line")
         yield Static(id="keys")
@@ -204,6 +273,7 @@ class NodePage(App[Node]):
         self._draw_top()
         self._draw_here()
         self._draw_commands()
+        self._draw_tool_title()
         self.query_one(DataTable).clear()
         self._rows, self._loaded_at, self._stale, self._error = [], None, None, None
         self.query_one("#below-title", Static).update(Text.assemble(("◌ ", PALETTE["blue"]), "loading…"))
@@ -259,8 +329,14 @@ class NodePage(App[Node]):
         segments = [row.segment for row in rows]
         if select in segments:
             table.move_cursor(row=segments.index(select))
-        if not refresh or self.focused is None:
-            table.focus()  # a refresh never takes the cursor from the command line
+        if not self._typing():
+            table.focus()  # never taken from a prompt in use: the command line, or the kubectl pane's
+
+    def _typing(self) -> bool:
+        """Whether the cursor is in a prompt that is showing."""
+        focused = self.focused
+        return (isinstance(focused, CommandLine) and focused.has_class("shown")) or \
+            (isinstance(focused, ToolLine) and self.tool is not None)
 
     def _draw_title(self) -> None:
         """Above the list: how many, how many are broken or degraded, and how old the reading is."""
@@ -362,6 +438,9 @@ class NodePage(App[Node]):
         line.focus()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        if isinstance(event.input, ToolLine):
+            self.on_input_submitted_tool(event)
+            return
         if not isinstance(event.input, CommandLine):
             return
         text = event.value.strip()
@@ -375,7 +454,7 @@ class NodePage(App[Node]):
 
     def _side(self) -> None:
         """The column beside the list is there while one of its panes is."""
-        shown = self.query_one("#output").has_class("shown") or self.query_one("#logs-pane").has_class("shown")
+        shown = any(self.query_one(pane).has_class("shown") for pane in ("#output", "#logs-pane", "#tool-pane"))
         self.query_one("#side").set_class(shown, "shown")
 
     def action_stop(self) -> None:
@@ -492,6 +571,9 @@ class NodePage(App[Node]):
         if surface == "logs":
             self.open_logs(line)
             return
+        if surface in TOOLS_BY_NAME:
+            self.open_tool(surface, tool_words(line))
+            return
         output = self.query_one("#output", RichLog)
         output.add_class("shown")
         self._side()
@@ -500,46 +582,116 @@ class NodePage(App[Node]):
         if surface == "terminal":
             self._step_aside(line)
             return
+        self._start(line, "#output")
+
+    def _start(self, line: str, target: str, tool: Tool | None = None) -> None:
         self.running = line
         self._stop_command = threading.Event()
         width = max(40, (self.size.width * 55) // 100 - 4)
-        self.run_worker(partial(self._run_captured, line, self.place, width, self._stop_command), thread=True,
-                        group="command")
+        self.run_worker(partial(self._run_captured, line, self.place, width, self._stop_command, target, tool),
+                        thread=True, group="command")
 
-    def _run_captured(self, line: str, place: Node, width: int, stop: threading.Event) -> None:
+    def _run_captured(self, line: str, place: Node, width: int, stop: threading.Event, target: str = "#output",
+                      tool: Tool | None = None) -> None:
         """In a worker thread: output arrives line by line, a question opens a dialog and waits for it."""
-        output = self.query_one("#output", RichLog)
+        output = self.query_one(target, RichLog)
         try:
             outcome = run_captured(self.session, place, line,
                                    lambda text: self.call_from_thread(output.write, Text.from_ansi(text)),
-                                   lambda prompt: self.call_from_thread(self._ask, prompt), width=width, stop=stop)
+                                   lambda prompt: self.call_from_thread(self._ask, prompt), width=width, stop=stop,
+                                   tool=tool)
         finally:
             self.running = None
         if stop.is_set():
             self.call_from_thread(output.write, Text("■ stopped", style=PALETTE["yellow"]))
-        self.call_from_thread(self._finished, outcome)
+        self.call_from_thread(self._finished, outcome, target, tool)
+
+    # ── the kubectl and Helm panes (D57) ──
+    def action_kubectl(self) -> None:
+        self.open_tool("kubectl")
+
+    def open_tool(self, name: str, first: str = "") -> None:
+        """Open the tool's pane at its prompt (replacing the other tool's), and run `first` if given."""
+        tool = TOOLS_BY_NAME[name]
+        pane = self.query_one("#tool-pane")
+        if self.tool is not tool:
+            self.query_one("#tool-out", RichLog).clear()
+        self.tool = tool
+        pane.add_class("shown")
+        self._side()
+        self._draw_tool_title()
+        line = self.query_one(ToolLine)
+        line.placeholder = f"a {tool.name} command, e.g. {tool.example}   \\? help · \\q closes · esc back to the list"
+        line.focus()
+        if first:
+            self.submit_tool_line(first)
+
+    def on_input_submitted_tool(self, event: Input.Submitted) -> None:
+        text = event.value.strip()
+        event.input.value = ""
+        if text:
+            self.submit_tool_line(text)
+
+    def submit_tool_line(self, text: str) -> None:
+        """A line typed in the tool's pane: run it there, at the page's place, or with the terminal for a TTY."""
+        tool = self.tool
+        if tool is None:
+            return
+        self.query_one(ToolLine).remember(text)
+        if self.running is not None:
+            self.notify(f"Wait for '{self.running}' to finish.", severity="warning")
+            return
+        out = self.query_one("#tool-out", RichLog)
+        out.write(Text.assemble(("❯ ", PALETTE["green"]), (text, f"bold {self.role('emph')}")))
+        if tool_line_wants_terminal(tool, text):
+            self._step_aside(text, tool, "#tool-out")
+            return
+        self._start(text, "#tool-out", tool)
+
+    def close_tool(self) -> None:
+        self.tool = None
+        self.query_one("#tool-pane").remove_class("shown")
+        self._side()
+        self.query_one(DataTable).focus()
+
+    def _draw_tool_title(self) -> None:
+        tool = self.tool
+        if tool is None:
+            return
+        text = Text(tool.name.upper() + "  ", style=f"bold {self.role('muted')}")
+        if self.place.cluster_node is None:
+            text.append("no cluster here: go into an environment", style=PALETTE["yellow"])
+        else:
+            path, where = tool_scope(self.place, tool)
+            text.append(path, style=self.role("emph"))
+            text.append(f"  {where}", style=PALETTE["red"] if self.place.protected else self.role("muted"))
+        self.query_one("#tool-title", Static).update(text)
 
     async def _ask(self, prompt: str) -> str:
         answered: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self.push_screen(AskScreen(prompt), callback=lambda answer: answered.set_result(answer or ""))
         return await answered
 
-    def _step_aside(self, line: str) -> None:
+    def _step_aside(self, line: str, tool: Tool | None = None, target: str = "#output") -> None:
         """Hand the terminal over for a command that needs it, as the shell would run it, then come back."""
         with self.suspend():
-            outcome = run_in_terminal(self.session, self.place, line)
+            outcome = (run_in_terminal(self.session, self.place, line, tool=tool) if tool is not None
+                       else run_in_terminal(self.session, self.place, line))
             try:
                 input("\n↩  enter to go back to bcome ui ")
             except (EOFError, KeyboardInterrupt):
                 pass
-        self.query_one("#output", RichLog).write(Text("  ran in the terminal", style=self.role("muted")))
-        self._finished(outcome)
+        self.query_one(target, RichLog).write(Text("  ran in the terminal", style=self.role("muted")))
+        self._finished(outcome, target, tool)
 
-    def _finished(self, outcome: Outcome) -> None:
-        output = self.query_one("#output", RichLog)
+    def _finished(self, outcome: Outcome, target: str = "#output", tool: Tool | None = None) -> None:
+        output = self.query_one(target, RichLog)
         if outcome.exit:
             output.write(Text(f"✗ exit status {outcome.exit}", style=PALETTE["red"]))
         output.write(Text(""))
+        if outcome.leave and tool is not None:
+            self.close_tool()  # `\q` closes the pane
+            outcome = Outcome(outcome.place, outcome.exit)
         if outcome.leave:
             self.exit(self.place)
         elif outcome.place is not self.place:

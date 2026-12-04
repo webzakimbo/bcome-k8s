@@ -93,7 +93,8 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 
 - [x] The node page: header (status, facts, problems below), BELOW, the commands-here bar from each `Command`'s `applies`, the key bar; `enter`, `esc`, `-`, the breadcrumb; live refresh with age and staleness (D53–D55; the sparkline moved to Later: it needs history)
 - [x] The behaviour contract: one table of keys and mouse actions that drives `?`, the key bars and a Pilot test per row (`page.KEYS`; the guide's table is checked against it)
-- [ ] Panes beside a narrowed BELOW; the kubectl and Helm pane reusing `toolshell.py` (completion, pipes, `\`, changes confirmed), blocks, linked output, scope following both ways, one session per cluster
+- [x] Panes beside a narrowed BELOW; the kubectl and Helm pane reusing `toolshell.py` (completion, pipes, `\`, changes confirmed), blocks, scope following both ways (D57)
+- [ ] The kubectl pane: output linked to the tree (click a name to go there); history kept per cluster across sessions
 - [ ] The `:` command line through `Session.run_line`, the command log, `Ctrl-P` "go to"
 - [x] Logs in a pane (multi-pod streams, pause and "↓ N new"), following beside other commands; `ctrl+c` stops a streaming command (D56)
 - [~] Plugin surfaces: `@command(..., ui=)` with the default, `"panel"` and `"terminal"` (`"pane"` and `"terminal"` done, D54; `"panel"` to come)

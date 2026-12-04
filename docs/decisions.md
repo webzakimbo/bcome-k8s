@@ -408,3 +408,13 @@ Decided on 4 December 2026, building M7.
 - **Stopping is an event, not a signal:** `run_streams` takes a `threading.Event`; setting it terminates the streams, which count as having ended normally, as Ctrl-C does in the shell. The event goes through `Kubectl.stream` and `Session.run_streams`, and `Session.stop` carries it for a command run into the output pane, so `ctrl+c` there stops what it streams. Calls that don't stream (a `kubectl get`) are not stopped this way.
 - **`logs -f` no longer steps aside:** following is the logs pane's job; `--no-follow` goes to the output pane.
 
+## D57. kubectl and Helm in a pane: the tool shell, beside the page
+
+Decided on 4 December 2026, building M7.
+
+- **The tool shell, not a new one:** the pane's lines go through `toolshell.run_tool_line`, the `k` shell's own handling, so `\` for bcome commands, pipes, a habitual `kubectl`, confirmation of changes in protected environments and the hints are the same in both. Completion is the tool's own `candidates`, offered as a suggestion (`→`), computed off the event loop because it may read the namespace.
+- **Output comes back as lines:** `Backend.captured(tool, args, on_line, namespace, pipeline, stop)` runs kubectl or helm with stdout and stderr streamed back (a pipeline through `/bin/sh -c`, as the shell's pipes run locally), stoppable with `ctrl+c`. While captured, `Session.run_interactive` uses it for everything, so `restart`, `scale` and one pod's `logs --no-follow` take the same path; it replaces D54's "helm and pipelines need the terminal".
+- **A TTY is declared by the line:** `Tool.wants_terminal` (kubectl: `-i`/`-t`/`--stdin`/`--tty`, `edit`, `attach`; helm: never) sends a line to the terminal, as `Command.terminal` does for bcome commands; with a pipe it stays in the pane. `k` itself is now `terminal` only for such lines.
+- **Scope follows both ways:** a line runs at the page's place, so moving the page moves the pane's namespace, and `\cd` in the pane moves the page (the outcome's place, as for `:cd`). `\q` closes the pane.
+- **Not yet:** output linked to the tree (clicking a name in `get pods` output to go there), and remembering history per cluster across sessions; the pane keeps this session's lines.
+

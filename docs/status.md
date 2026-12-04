@@ -5,7 +5,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 1134 pass, coverage 95.6% (gate: 85%).
+- **Tests:** 1178 pass, coverage 95.6% (gate: 85%).
 - **Version:** the last release is `0.3.1` (`v0.3.1`); the first was `v0.2.0`. Releases follow `docs/development.md#releasing`. Dev tag `v0.4.0.dev1` (4 December, on `m5-mcp`, pushed as a tag only) carries M1–M5 for testing on the user's other machine, where the client project is. Testing is under way there: fixes from it are on branch `dev-feedback` (off `m5-mcp`), listed in plan.md, and tagged `v0.4.0.dev2` (pushed as a tag only). `v0.4.0.dev3` (on `m6-ui`) adds `bcome mcp call` and the first `ui`. `v0.4.0.dev4` (on `m7-ui`) adds running commands from `ui`, `?` and refresh (D54, D55).
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
 - **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on eleven local branches, stacked, none pushed or merged:
@@ -56,7 +56,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M7, the node page and panes, on branch `m7-ui` (off `m6-ui`). Done: running commands from the page (D54): the bar and `:`, output in a pane, prompts as a dialog, terminal commands stepping aside; checked in a pseudo-terminal. Done too: the behaviour contract (`page.KEYS` drives the bindings, key bar, `?` and a test per key). And the header (D55): problems below, refresh with age and staleness (`ui: refresh`), the breadcrumb. And the logs pane (D56): following beside other commands, `p` pause with a count, `x` close, `ctrl+c` for streaming commands. Next in M7: the kubectl and Helm pane, then plugin panels. M6 was tried by the user in iTerm2 (all good). This work stays on branches (D52).
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M7, the node page and panes, on branch `m7-ui` (off `m6-ui`). Done: running commands from the page (D54): the bar and `:`, output in a pane, prompts as a dialog, terminal commands stepping aside; checked in a pseudo-terminal. Done too: the behaviour contract (`page.KEYS` drives the bindings, key bar, `?` and a test per key). And the header (D55): problems below, refresh with age and staleness (`ui: refresh`), the breadcrumb. And the logs pane (D56): following beside other commands, `p` pause with a count, `x` close, `ctrl+c` for streaming commands. And the kubectl and Helm pane (D57): the `k` shell beside the page, scope following both ways. Next in M7: plugin panels (`ui="panel"`), then `bcome.testing` opening `ui`. M6 was tried by the user in iTerm2 (all good). This work stays on branches (D52).
 
 ## The `ui` mock-ups
 

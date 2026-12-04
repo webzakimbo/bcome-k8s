@@ -588,3 +588,20 @@ class TestHelm:
         h.run("cd dev/shop")
         out = h.run("help helm")
         assert "usage: helm [ARGS...]" in out and "shell" in out
+
+
+class TestWantsTerminal:
+    """In `ui`'s kubectl pane, a line that needs a TTY steps aside; the rest run in the pane (D57)."""
+
+    @pytest.mark.parametrize("line", ["exec -it checkout-abc -- sh", "exec -ti p -- sh", "exec --stdin --tty p -- sh",
+                                      "edit deploy/checkout", "attach p", "run debug --image busybox -it",
+                                      "debug -it p --image busybox", "exec --tty=true -i p -- sh"])
+    def test_needs_it(self, line: str) -> None:
+        from bcome.toolshell import KUBECTL
+        assert KUBECTL.wants_terminal(line.split())
+
+    @pytest.mark.parametrize("line", ["get pods", "logs -f p", "exec p -- ls -i", "get pods -w", "describe po/x",
+                                      "port-forward svc/checkout 8080:80", ""])
+    def test_runs_in_the_pane(self, line: str) -> None:
+        from bcome.toolshell import HELM, KUBECTL
+        assert not KUBECTL.wants_terminal(line.split()) and not HELM.wants_terminal(line.split())

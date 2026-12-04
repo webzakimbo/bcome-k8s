@@ -1,6 +1,6 @@
 # Full-screen view
 
-`ui` opens a full-screen view of where you are, made for iTerm2 on a Mac. It is an early version: one place at a time, the way the shell works, and the commands that apply there, with more to come (panes for kubectl and Helm, a running list of tunnels, an AI chat beside you).
+`ui` opens a full-screen view of where you are, made for iTerm2 on a Mac. It is an early version: one place at a time, the way the shell works, the commands that apply there, and panes for output, logs, kubectl and Helm, with more to come (a running list of tunnels, an AI chat beside you).
 
 ```text
 dev store ❯ ui                 # here
@@ -27,6 +27,7 @@ What is below is loaded in the background, so the screen never waits; a place th
 | `-` | go back to the previous place |
 | `:` | type a command to run here, as in the shell (mouse: click a command in the bar) |
 | `o` | show or hide the output pane |
+| `k` | open the kubectl pane, or go to its prompt (`\q` there closes it) |
 | `ctrl+c` | stop the command running into the output pane (what it streams) |
 | `p` | pause or resume the logs pane; what arrives meanwhile is counted, then shown |
 | `x` | stop following and close the logs pane |
@@ -41,10 +42,20 @@ Click a command in the bar, or type `:` and a command line, as you would in the 
 
 - **Output** goes to a pane beside what is below, each command headed by `❯` and where it ran. `o` hides or shows the pane. One command runs at a time.
 - **Questions** a command asks, such as typing a protected environment's name before a change, open as a dialog. `esc` answers nothing, and nothing is changed.
-- **A command that needs a keyboard and screen of its own** steps aside: `shell`, `exec`, `k` and `helm`, and `login` get the terminal, as in the shell, and `enter` brings you back to the page afterwards. Plugin commands say so with `ui="terminal"` (see [Plugins](08-plugins.md)).
+- **A command that needs a keyboard and screen of its own** steps aside: `shell`, `exec` and `login`, and kubectl lines that need a TTY (`exec -it`, `edit`, `attach`), get the terminal, as in the shell, and `enter` brings you back to the page afterwards. Plugin commands say so with `ui="terminal"` (see [Plugins](08-plugins.md)).
 - A bar command that needs more words, such as `scale` or `find`, opens the command line with its name typed for you.
 - `ctrl+c` stops a command that is streaming into the output pane.
 - Tunnels opened here run in the background, as in the shell; `:tunnels` lists them.
+
+## kubectl and Helm
+
+`k` (the key, the bar, or `:k`) opens a kubectl pane with its own prompt; `:helm` opens one for Helm. It is the `k` shell, beside the page:
+
+- Each line runs as kubectl in the namespace the page is at, or in the environment with no namespace; the pane's title says which, in red in a protected environment. Move the page and the pane follows; `\cd deploy` in the pane moves the page.
+- Everything the `k` shell takes works: a habitual `kubectl` at the start is dropped, `| grep api` pipes through local commands, `\` runs a bcome command (`\?` lists what you can type), and changes in a protected environment ask for its name in a dialog.
+- `→` takes the suggested completion (verbs, kinds, names in the namespace); `↑` `↓` go through what you typed; `esc` goes back to the list, leaving the pane open; `\q` closes it.
+- `:k get pods` opens the pane and runs the line. A line that needs a TTY (`exec -it`, `edit`, `attach`) steps aside to the terminal and comes back on `enter`. `ctrl+c` stops a line that keeps going (`get pods -w`, `logs -f`).
+- One command runs at a time, in this pane or the output pane.
 
 ## Logs
 

@@ -12,6 +12,7 @@ Dev tags carry everything below, for testing (this line of work is not released,
 
 **Added**
 
+- `ui`: kubectl and Helm in a pane beside the page (`k`, `:k`, `:helm`): the `k` shell's rules (pipes, `\` for bcome, confirmations), completion, history, its namespace following the page and `\cd` moving it; lines that need a TTY step aside.
 - `ui`: `logs` follows in a pane of its own that keeps going while you move and run other commands; `p` pauses and counts new lines, `x` stops and closes. `ctrl+c` stops a command streaming into the output pane.
 - `ui`: `?` lists the keys.
 - `ui` stays fresh: it reads what is below again every 15 seconds (`ui: refresh` in `bcome-eks.yml`) or on `r`, shows how many things are broken or degraded and how old the reading is, keeps the last rows marked stale when a refresh fails, and moves up when the place has gone. Click a part of the path to go there.
