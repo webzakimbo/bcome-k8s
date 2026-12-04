@@ -24,7 +24,7 @@ from textual.widgets import DataTable, Input, RichLog, Static
 from bcome.errors import BcomeError
 from bcome.k8s.model import Health, Status
 from bcome.tree import Node
-from bcome.ui.page import Row, commands_at, facts_of, needs_words, rows_of
+from bcome.ui.page import KEYS, Row, commands_at, facts_of, needs_words, rows_of
 from bcome.ui.runner import Outcome, needs_terminal, run_captured, run_in_terminal
 from bcome.ui.theme import PALETTE, UI_ROLES, terminal_background, ui_theme
 
@@ -48,13 +48,12 @@ DataTable > .datatable--header { background: $page; color: $muted; text-style: b
 #line { display: none; margin: 1 1 0 1; border: tall $border; background: $page; }
 #line.shown { display: block; }
 #keys { height: 1; padding: 0 2; margin-top: 1; color: $muted; }
-AskScreen { align: center middle; }
+AskScreen, KeysScreen { align: center middle; }
+#keys-help { width: 80; height: auto; background: $raised; padding: 1 2; border: tall $border; }
 #ask { width: 70; height: auto; background: $raised; padding: 1 2; border: tall $error; }
 #ask Input { margin-top: 1; background: $page; }
 """
 
-KEYS = (("enter", "go in"), ("esc", "up"), ("-", "back"), (":", "command"), ("o", "output"), ("t", "light/dark"),
-        ("q", "back to the shell"))
 
 
 class CommandLine(Input):
@@ -92,17 +91,39 @@ class AskScreen(ModalScreen[str]):
         self.dismiss("")
 
 
+class KeysScreen(ModalScreen[None]):
+    """`?`: the behaviour contract, as the page's own reference."""
+
+    BINDINGS = [Binding("escape,question_mark,q", "dismiss", "close")]
+
+    def __init__(self, roles: dict[str, str]) -> None:
+        super().__init__()
+        self.roles = roles
+
+    def compose(self) -> ComposeResult:
+        text = Text("KEYS\n\n", style=f"bold {self.roles['muted']}")
+        width = max(len(k.label) for k in KEYS) + 3
+        for k in KEYS:
+            text.append(f"{k.label:<{width}}", style=f"bold {PALETTE['blue']}")
+            text.append(k.words, style=self.roles["body"])
+            if k.mouse:
+                text.append(f"   mouse: {k.mouse}", style=self.roles["muted"])
+            text.append("\n")
+        text.append("\nesc closes", style=self.roles["muted"])
+        with Vertical(id="keys-help"):
+            yield Static(text)
+
+    async def action_dismiss(self, result: None = None) -> None:
+        self.dismiss(None)
+
+
 class NodePage(App[Node]):
     """One place at a time, as the shell is: `enter` goes in, `esc` goes up, `-` goes back, `q` returns."""
 
     CSS = CSS
     TITLE = "bcome ui"
     ENABLE_COMMAND_PALETTE = False
-    BINDINGS = [
-        Binding("escape", "up", "up"), Binding("minus", "previous", "back"),
-        Binding("colon", "command_line", "command"), Binding("o", "output", "output"),
-        Binding("t", "theme", "light/dark"), Binding("q", "leave", "back to the shell"),
-    ]
+    BINDINGS = [Binding(key, k.action, k.short) for k in KEYS for key in k.keys]  # the contract (page.KEYS)
 
     def __init__(self, session: Any, start: Node, mode: str | None = None) -> None:
         super().__init__()
@@ -139,7 +160,7 @@ class NodePage(App[Node]):
         table.add_column("STATUS", key="status")
         table.add_column("INFO", key="info")
         self.query_one("#keys", Static).update(Text.assemble(*[
-            part for key, words in KEYS for part in ((key, f"bold {PALETTE['blue']}"), f" {words}    ")]))
+            part for k in KEYS if k.bar for part in ((k.label, f"bold {PALETTE['blue']}"), f" {k.short}   ")]))
         self.go(self.place, record=False)
 
     # ── where you are ──
@@ -333,6 +354,9 @@ class NodePage(App[Node]):
         self.mode = "light" if self.mode == "dark" else "dark"
         self.theme = f"bcome-{self.mode}"
         self.go(self.place, record=False, select=self._highlighted())
+
+    def action_keys(self) -> None:
+        self.push_screen(KeysScreen(UI_ROLES[self.mode]))
 
     def action_leave(self) -> None:
         self.exit(self.place)

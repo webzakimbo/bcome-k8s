@@ -8,6 +8,32 @@ from bcome.commands.table import Command, CommandTable
 from bcome.k8s.model import Status, short_image
 from bcome.tree import ClusterNode, ContainerNode, Node, ResourceNode
 
+@dataclass(frozen=True)
+class Key:
+    """One row of the behaviour contract: what a key (and the mouse) does on the page, everywhere it is told."""
+
+    label: str  # as the key bar, `?` and the guide write it
+    words: str  # what it does, in full (`?` and the guide)
+    short: str  # in the key bar
+    keys: tuple[str, ...] = ()  # Textual key names bound to `action`; none when a widget does it itself
+    action: str = ""
+    mouse: str = ""
+    bar: bool = True
+
+
+KEYS: tuple[Key, ...] = (
+    Key("↑ ↓", "move the highlight; it never changes where you are", "move", mouse="scroll", bar=False),
+    Key("enter", "go into the highlighted row", "go in", mouse="click a row twice"),
+    Key("esc", "go up; the highlight lands on where you came from", "up", ("escape",), "up"),
+    Key("-", "go back to the previous place", "back", ("minus",), "previous"),
+    Key(":", "type a command to run here, as in the shell", "command", ("colon",), "command_line",
+        mouse="click a command in the bar"),
+    Key("o", "show or hide the output pane", "output", ("o",), "output"),
+    Key("t", "switch between light and dark", "light/dark", ("t",), "theme"),
+    Key("?", "list these keys", "keys", ("question_mark",), "keys"),
+    Key("q", "back to the shell, at the place you reached", "back to the shell", ("q",), "leave"),
+)
+
 NOT_IN_THE_BAR = {"ui", "ls", "cd", "exit"}  # you are in it; the page and its keys do the rest
 
 

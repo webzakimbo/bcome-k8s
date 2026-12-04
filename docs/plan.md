@@ -92,7 +92,7 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [x] Run commands from the page: the bar's commands clickable, `:` to type one, output in a pane beside BELOW, a prompt as a dialog, commands that need the terminal stepping aside (`Command.terminal`) (D54)
 
 - [ ] The node page: header (status, facts, problems below, sparkline), BELOW, the commands-here bar from each `Command`'s `applies`, the key bar; `enter`, `esc`, `-`, the breadcrumb; live refresh with age and staleness
-- [ ] The behaviour contract: one table of keys and mouse actions that drives `?`, the key bars and a Pilot test per row
+- [x] The behaviour contract: one table of keys and mouse actions that drives `?`, the key bars and a Pilot test per row (`page.KEYS`; the guide's table is checked against it)
 - [ ] Panes beside a narrowed BELOW; the kubectl and Helm pane reusing `toolshell.py` (completion, pipes, `\`, changes confirmed), blocks, linked output, scope following both ways, one session per cluster
 - [ ] The `:` command line through `Session.run_line`, the command log, `Ctrl-P` "go to"
 - [ ] Logs in a pane (multi-pod streams, pause and "↓ N new")

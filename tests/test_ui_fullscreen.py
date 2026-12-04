@@ -282,3 +282,84 @@ class TestRunningCommands:
             return [shown, app.query_one("#output").has_class("shown")]
         (first, then), _, _ = drive(h, "/prod", steps)
         assert first and not then
+
+
+async def _move(app: NodePage, pilot: Any) -> bool:
+    from textual.widgets import DataTable
+    await pilot.press("down")
+    return app.query_one(DataTable).cursor_row == 1 and app.place.path == "/prod/shop"
+
+
+async def _enter(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("enter")
+    await pilot.pause(0.3)
+    return app.place.path == "/prod/shop/app"
+
+
+async def _esc(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("escape")
+    await pilot.pause(0.3)
+    return app.place.path == "/prod"
+
+
+async def _back(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("escape")
+    await pilot.pause(0.3)
+    await pilot.press("minus")
+    await pilot.pause(0.3)
+    return app.place.path == "/prod/shop"
+
+
+async def _colon(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("colon")
+    return app.query_one("#line").has_class("shown") and app.focused is app.query_one("#line")
+
+
+async def _output(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("o")
+    return app.query_one("#output").has_class("shown")
+
+
+async def _theme(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("t")
+    return app.theme == "bcome-light"
+
+
+async def _keys(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("question_mark")
+    await pilot.pause(0.1)
+    shown = type(app.screen).__name__ == "KeysScreen" and "list these keys" in str(app.screen.query_one("Static").render())
+    await pilot.press("escape")
+    await pilot.pause(0.1)
+    return shown and type(app.screen).__name__ != "KeysScreen" and app.place.path == "/prod/shop"
+
+
+async def _leave(app: NodePage, pilot: Any) -> bool:
+    await pilot.press("q")
+    await pilot.pause(0.1)
+    return not app.is_running
+
+
+EFFECTS = {"↑ ↓": _move, "enter": _enter, "esc": _esc, "-": _back, ":": _colon, "o": _output, "t": _theme,
+           "?": _keys, "q": _leave}
+
+
+class TestContract:
+    """A Pilot test for each row of page.KEYS: what the guide and `?` promise, the page does."""
+
+    def test_every_row_has_a_test(self) -> None:
+        from bcome.ui.page import KEYS
+        assert set(EFFECTS) == {k.label for k in KEYS}
+
+    @pytest.mark.parametrize("label", list(EFFECTS))
+    def test_the_key_does_what_it_says(self, h: Harness, label: str) -> None:
+        done, _, _ = drive(h, "/prod/shop", EFFECTS[label])
+        assert done
+
+    def test_the_key_bar_comes_from_the_contract(self, h: Harness) -> None:
+        from bcome.ui.page import KEYS
+
+        async def steps(app: NodePage, pilot: Any) -> str:
+            return text_of(app, "#keys")
+        bar, _, _ = drive(h, "/prod", steps)
+        assert all(f"{k.label} {k.short}" in bar for k in KEYS if k.bar) and "move" not in bar

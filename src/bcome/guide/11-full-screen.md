@@ -21,18 +21,19 @@ What is below is loaded in the background, so the screen never waits; a place th
 
 | Key | Does |
 |---|---|
-| `↑` `↓`, mouse | move the highlight (it never changes where you are) |
-| `enter`, or click a row twice | go into it |
+| `↑ ↓` | move the highlight; it never changes where you are (mouse: scroll) |
+| `enter` | go into the highlighted row (mouse: click a row twice) |
 | `esc` | go up; the highlight lands on where you came from |
 | `-` | go back to the previous place |
-| `:` | type a command to run here, as in the shell (`tab` or `→` takes the suggestion) |
+| `:` | type a command to run here, as in the shell (mouse: click a command in the bar) |
 | `o` | show or hide the output pane |
 | `t` | switch between light and dark |
+| `?` | list these keys |
 | `q` | back to the shell, at the place you reached |
 
 ## Running commands
 
-Click a command in the bar, or type `:` and a command line, as you would in the shell. It runs at the place the page shows: `:restart` restarts the deployment you are looking at, `:logs` shows the pod's last lines, `:cd ../svc` and `:go checkout` move the page.
+Click a command in the bar, or type `:` and a command line, as you would in the shell (`→` takes the grey suggestion). It runs at the place the page shows: `:restart` restarts the deployment you are looking at, `:logs` shows the pod's last lines, `:cd ../svc` and `:go checkout` move the page.
 
 - **Output** goes to a pane beside what is below, each command headed by `❯` and where it ran. `o` hides or shows the pane. One command runs at a time.
 - **Questions** a command asks, such as typing a protected environment's name before a change, open as a dialog. `esc` answers nothing, and nothing is changed.

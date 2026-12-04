@@ -68,3 +68,19 @@ class TestPage:
         at_deploy = commands_at(h.session.table, h.session.resolve("/prod/shop/deploy/checkout"))
         assert "restart" in at_deploy and "explain" in at_deploy and "ui" not in at_deploy
         assert "restart" not in commands_at(h.session.table, h.session.resolve("/prod"))
+
+
+class TestKeys:
+    """One table of keys and mouse actions (the behaviour contract) drives the key bar, `?` and the guide."""
+
+    def test_each_key_once(self) -> None:
+        from bcome.ui.page import KEYS
+        bound = [k for row in KEYS for k in row.keys]
+        assert len(bound) == len(set(bound)) and all(row.words for row in KEYS)
+
+    def test_the_guide_lists_every_key(self) -> None:
+        from bcome.guide import guide_text
+        from bcome.ui.page import KEYS
+        page = guide_text("11-full-screen.md")
+        for row in KEYS:
+            assert f"| `{row.label}`" in page, row.label
