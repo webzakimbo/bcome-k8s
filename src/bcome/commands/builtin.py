@@ -671,6 +671,59 @@ def cmd_decode(session: Session, node: Node, args: dict[str, Any]) -> None:
                     render.key_values([(k, Text(_shown(v))) for k, v in values.items()]))
 
 
+FIND_LIMIT = 20
+
+
+def _find_data(session: Session, term: str, node: Node, limit: int) -> dict[str, Any]:
+    """What `find` returns: matches for TERM at and below a place, best first, as `go` ranks them (D47)."""
+    from bcome.search import _namespace_contents, rank
+    unreadable: dict[str, BcomeError] = {}
+    if isinstance(node, (GroupNode, ClusterNode)):
+        unreadable.update(_prefetch(session, node, depth=99))
+    found: dict[str, Node] = {}
+    waiting = [node]
+    while waiting:
+        current = waiting.pop(0)
+        if current is not node and not current.is_leaf:
+            found.setdefault(current.path, current)
+        if current.path in unreadable or not (current is node or isinstance(current, (GroupNode, ClusterNode,
+                                                                                     NamespaceNode))):
+            continue  # a namespace's contents include its apps and resources once; below them is repetition
+        try:
+            waiting += _namespace_contents(current) if isinstance(current, NamespaceNode) else current.children()
+        except BcomeError as exc:
+            unreadable[current.path] = exc
+    ranked = rank(term, list(found.values()))
+    return {
+        "term": term, "path": node.path, "total": len(ranked),
+        "matches": [{"path": n.path, "type": n.type_label,
+                     "kind": n.resource.kind.name if isinstance(n, ResourceNode) else None,
+                     "status": n.resource.status.to_dict() if isinstance(n, ResourceNode) else None}
+                    for n in ranked[:limit]],
+        "unreadable": [{"path": p, "error": e.message, "hint": e.hint} for p, e in sorted(unreadable.items())],
+    }
+
+
+def cmd_find(session: Session, node: Node, args: dict[str, Any]) -> None:
+    """Find things by part of their name, everywhere unless given a place: `go` without the jump."""
+    data = _find_data(session, args["term"], node if args["path"] else session.root, args["limit"])
+    if args["output"]:
+        _emit(session, data, args["output"])
+        return
+    for item in data["unreadable"]:
+        session.report(render.warning(f"Couldn't read {item['path']}: {item['error']}"))
+    if not data["matches"]:
+        session.out(render.info(f"Nothing matches '{data['term']}' in {data['path']}."))
+        return
+    rows = [[Text(m["path"], "bc.key"), m["type"],
+             render.status_text(Status(m["status"]["text"], Health(m["status"]["health"])))
+             if m["status"] else ""] for m in data["matches"]]
+    out: list[RenderableType] = [render.table(["PATH", "TYPE", "STATUS"], rows)]
+    if data["total"] > len(data["matches"]):
+        out.append(render.info(f"    {len(data['matches'])} of {data['total']} matches · --limit N shows more"))
+    session.out(*out)
+
+
 def _status_resources(session: Session, nodes: list[Node]) -> tuple[list[tuple[str, Resource]],
                                                                   dict[str, NamespaceNode], dict[str, BcomeError]]:
     """Every object `status` looks at from these places, by its canonical path; the namespaces read; and the
@@ -1588,6 +1641,12 @@ def build_table() -> CommandTable:
         Command("ls", "List what is here, with health", "Navigate", cmd_ls, (PATH, OUTPUT), many="ignore"),
         Command("cd", "Move to a path (.. up, - back, / root)", "Navigate", cmd_cd,
                 (Param("target", "Path to move to", positional=True, optional=True, completes="path"),), many="ignore"),
+        Command("find", "Find things by part of their name, everywhere or below a place", "Navigate", cmd_find, (
+            Param("term", "Part of a name, or of a path", positional=True),
+            PATH,
+            Param("limit", "Most matches to show", type=int, default=FIND_LIMIT),
+            OUTPUT,
+        ), many="ignore"),
         Command("go", "Jump to anything by part of its name", "Navigate", cmd_go,
                 (Param("term", "Part of a name, or of a path", positional=True),), many="ignore"),
         Command("tree", "Draw what is below a path; a namespace as one hierarchy (its default view, or workloads)",

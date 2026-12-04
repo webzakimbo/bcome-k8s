@@ -112,6 +112,12 @@ Every place has exactly one path. Nodes are built lazily and cached.
 - **Reading lines:** with `Session.interactive` (a terminal on stdin and stdout, set in `cli.py`) the reader is `shell.tool_reader`: its own prompt, toolbar, `ToolCompleter` and history file. Otherwise it reads through `Session.ask`, which is what tests and piped input use.
 - **Completion:** `kubectl_candidates` (verbs, kinds, names, `kind/name`) reads only the cached `NamespaceStore` and never sends a guessed kind to the cluster. `helm_candidates` offers commands and subcommands and never asks the cluster.
 
+## Asking for something specific (`find`, `get`, `query`)
+
+The CLI half of D36's "I want to know something specific" (D47).
+
+- **`find TERM [PATH]`** (`_find_data`): from `/` (the default, not where you are) or a place, `_prefetch` loads every namespace below in parallel, then it gathers environments, clusters, namespaces and each namespace's apps and resources once (`search._namespace_contents`), never descending into apps or resources, which would repeat them under other paths. `search.rank` orders them as `go` does. It returns the first `--limit` (20) with their type and status, the total, and what couldn't be read.
+
 ## Status (`findings.py`, `cmd_status`)
 
 `status PATH` reports what isn't OK at and below a place (D45).

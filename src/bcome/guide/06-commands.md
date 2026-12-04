@@ -11,6 +11,7 @@
 | `ls [PATH] [-o {json,yaml}]` | anywhere | list what is here with health. `-o` prints the data for scripts: Kubernetes' fields as they are, with bcome's path and status (text, health, reason, since) under `bcome` |
 | `cd [TARGET]` | anywhere | move (`..` up, `-` back, `/` or nothing for the top) |
 | `go TERM` | anywhere | jump to the best match for part of a name. See [Navigation](05-navigation.md#finding-things-go) |
+| `find TERM [PATH] [--limit LIMIT] [-o {json,yaml}]` | anywhere | every match for part of a name (or of a path, with a `/`), best first, with its type and status, without going there. Everywhere unless given a place: it reads every namespace below, in parallel, like `status`; an environment that can't be read is named. Shows 20 unless `--limit` says more. `-o` gives the matches as data |
 | `tree [PATH] [--depth DEPTH] [--view VIEW]` | anywhere | draw what is below a path, 3 levels by default. A namespace is drawn as one hierarchy: the project's `default_view`, or else its workloads (deployments, statefulsets and daemonsets with their pods, cronjobs with their jobs, jobs and pods nothing else owns), so each object appears once. From `/` or a cluster it goes down through every environment and namespace, loading them in parallel; an environment that can't be read is marked ✗ and the rest is drawn. `--view VIEW` draws every namespace with that view instead, from a namespace, a cluster or `/`; `tree PATH/view/NAME` draws a view of one namespace. See [Views](07-views.md) |
 | `workon [--add \| --drop \| --clear] [PATHS...]` | anywhere | select paths that commands given no path then act on, across namespaces and environments. With no arguments, show the selection and what it matches now. See [Working on a selection](#working-on-a-selection) |
 
@@ -83,7 +84,7 @@ dev shop [3 selected] ❯ workon --clear
 | runs once for each selected namespace, or environment | `k ARGS...`, `helm ARGS...` (namespace); `login` (environment) |
 | runs on all of them at once | `logs`, `tunnel` (one tunnel per pod), `status` (one report) |
 | is refused, because it needs one place | `shell`, and `k` or `helm` without arguments (the shells) |
-| ignores it | `ls`, `cd`, `go`, `tree`, `reload`, `help`, `workon`, `tunnels`, `exit` |
+| ignores it | `ls`, `cd`, `go`, `find`, `tree`, `reload`, `help`, `workon`, `tunnels`, `exit` |
 
 - **Targets a command doesn't apply to** are skipped, and the skipped paths are listed. If none apply, the command says so.
 - **Output** of each target comes under a `── /path ──` heading. `-o json|yaml` needs a single target.

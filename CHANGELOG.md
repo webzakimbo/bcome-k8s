@@ -10,6 +10,7 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 **Added**
 
+- `find TERM [PATH]`: every match for part of a name, everywhere unless given a place, with its type and status, without going there. `--limit`, `-o json|yaml`. A project plugin named `find`, `get` or `query` no longer loads.
 - `@check` in plugins: findings a team knows about (a queue backlog, a certificate close to expiry) that `status` ranks with bcome's own; `ctx.finding(...)` builds them. A failing check is reported and skipped. Findings carry a `source` (`bcome` or `check NAME`).
 - `explain [PATH]`: everything about one resource or container in one go: status, conditions, rollout, containers and their last exits, recent events, the last log lines of failing containers, and relations. `-o json|yaml`.
 - `status [PATH]`: what isn't OK at and below a place, worst first, each problem with its path, how long it has lasted and its reason code; from `/` or an environment it reads every namespace in parallel. `-o json|yaml`. What counts as a problem is tunable under `status:` in `bcome-eks.yml` (`restarts`, `pending`, `ignore`). A project plugin named `status` no longer loads: built-ins can't be shadowed.

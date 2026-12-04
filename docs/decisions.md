@@ -311,3 +311,9 @@ Decided on 4 December 2026, completing M3 (plan.md); the extension point the MCP
 - **A failing check is reported and skipped,** like a plugin that fails to load: `status` must still answer when one team's check is broken.
 - **Check names are unique in a project,** so `source` says which check spoke. Checks are listed by `status` itself ("checks: …") rather than by a command of their own.
 
+## D47. `find`, `get` and `query`: asking for something specific
+
+Decided on 4 December 2026, building M4 (plan.md), the CLI half of D36's first question.
+
+- **`find` is `go` without the jump, everywhere by default.** It ranks as `go` does, but reads every namespace below the place asked about (the whole estate by default, not where you are), in parallel, and lists matches with their type and status. Reading everything costs what `status /` costs; a place narrows it. `go` stays as it is: it searches what is loaded, so it is instant.
+

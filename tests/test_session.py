@@ -702,6 +702,43 @@ class TestExplain:
         assert "explain" in h.run("explain prod/shop") and "a resource or container" in h.run("help explain")
 
 
+class TestFind:
+    """`find` turns part of a name into paths, across environments, with what each is and how it is (D47)."""
+
+    def test_across_environments(self, h: Harness) -> None:
+        data = json.loads(h.run("find checkout -o json"))
+        paths = [m["path"] for m in data["matches"]]
+        assert paths[:2] == ["/dev/shop/app/checkout", "/prod/shop/app/checkout"]
+        assert "/prod/shop/deploy/checkout" in paths and "/dev/shop/po/checkout-def" in paths
+        pod = next(m for m in data["matches"] if m["path"] == "/prod/shop/po/checkout-def")
+        assert (pod["type"], pod["kind"], pod["status"]["reason"]) == ("po", "Pod", "CrashLoopBackOff")
+
+    def test_below_a_place(self, h: Harness) -> None:
+        paths = [m["path"] for m in json.loads(h.run("find checkout prod/shop -o json"))["matches"]]
+        assert paths and all(p.startswith("/prod/shop/") for p in paths)
+
+    def test_for_people(self, h: Harness) -> None:
+        out = h.run("find nightly")
+        assert "/prod/shop/cj/nightly" in out and "PATH" in out and "TYPE" in out
+
+    def test_nothing_matches(self, h: Harness) -> None:
+        assert "Nothing matches 'zzz'" in h.run("find zzz")
+        assert json.loads(h.run("find zzz -o json"))["matches"] == []
+
+    def test_a_limit(self, h: Harness) -> None:
+        data = json.loads(h.run("find checkout --limit 2 -o json"))
+        assert len(data["matches"]) == 2 and data["total"] > 2
+        assert "2 of" in h.run("find checkout --limit 2")
+
+    def test_an_environment_that_cant_be_read(self, h: Harness) -> None:
+        def unreadable() -> list[Any]:
+            raise KubectlError("cluster unreachable")
+        h.session.resolve("/dev").children = unreadable  # type: ignore[method-assign]
+        data = json.loads(h.run("find checkout -o json"))
+        assert data["unreadable"][0]["path"] == "/dev"
+        assert all(m["path"].startswith("/prod") for m in data["matches"])
+
+
 class TestInteractive:
     def test_logs_targets(self, h: Harness) -> None:
         h.run("logs prod/shop/po/checkout-abc -f --tail 10")
