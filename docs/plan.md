@@ -2,6 +2,8 @@
 
 Last updated: 4 December 2026. The one list of work: what's done, what's next, what's waiting. [status.md](status.md) says where things stand; [decisions.md](decisions.md) says why. Update this file when a task starts (`[~]`), finishes (`[x]`) or changes, in the same change as the work.
 
+**Paused on 4 December 2026:** see [status.md](status.md#paused-4-december-2026) for where this stopped and how to resume.
+
 Marks: `[x]` done, `[~]` in progress, `[ ]` to do. Each milestone says which decisions it carries out; each task is done only when the definition of done in `.kiro/steering/project.md` holds (tests first, help and completion, guide, framework docs).
 
 ## Where we're headed

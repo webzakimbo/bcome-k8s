@@ -2,6 +2,23 @@
 
 Last updated: 4 December 2026. Update this file whenever a piece of work starts, finishes or changes direction. It is the first thing to read when resuming. The task list (done, next, waiting) is [plan.md](plan.md).
 
+## Paused (4 December 2026)
+
+The user paused this branch to regain control of the work. Where it stopped:
+
+**On `dev` (GitHub), built and tested (1,208 tests, coverage 95%):**
+
+- The original shell (`bcome`), with M1–M5: health as data and `-o json|yaml`, tunnels held by bcome, `status`, `explain`, `@check`, `find`, `get`, `query`, and `bcome mcp` (with `bcome mcp call` for agents without an MCP client). M1–M5 were tried by the user on dev and found fine.
+- A separate full-screen interface, `bcome ui` (M6–M7, D53–D59): the node page; commands run from it into an output pane; a keys contract; refresh; a logs pane; a kubectl and Helm pane; plugin panels (`ui="panel"`, `ctx.lines`); `ui=` per call; `bcome.testing`'s `ui_surface` and `run_in_ui`. Only M6 was tried by the user in iTerm2; the panes have not been tried against a real cluster.
+
+**Decided, not built:** D61, one app replacing the shell (any terminal; no shell text in the app; a grouped menu modal; one work area of tabs; consoles for kubectl, Helm and plugin CLIs; terminal programs in a tab). The plan was rewritten as A0–A5 (plan.md). A0's parity checklist is agreed as needs; a mock-up in `experiments/app_mockup/` proposes how the app does each open row, waiting for the user to try it. A1 has not started.
+
+**Working practice:** work goes to the `dev` branch, no dev tags (D60). On 4 December a committed editor swap file was removed from `dev`'s history with the user's agreement (force-push; a local backup branch `backup/dev-before-swap-removal` keeps the old state).
+
+**Also:** the MCP surface on the original shell, without any full-screen UI, is on its own branch `cli-mcp` (from `dev-feedback`): see its status.md.
+
+**To resume:** the user decides whether D61 goes ahead as planned. If so, they try the app mock-up and settle the A0 rows, then A1 starts.
+
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
