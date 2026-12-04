@@ -13,6 +13,7 @@ Dev tags carry everything below, for testing (this line of work is not released,
 **Added**
 
 - `ui`: `?` lists the keys.
+- `ui` stays fresh: it reads what is below again every 15 seconds (`ui: refresh` in `bcome-eks.yml`) or on `r`, shows how many things are broken or degraded and how old the reading is, keeps the last rows marked stale when a refresh fails, and moves up when the place has gone. Click a part of the path to go there.
 - `ui` runs commands: click one in the bar or type `:` and a command line; output goes to a pane beside the page (`o` hides it), questions such as a protected environment's name open as a dialog, and commands that need the terminal (`shell`, `exec`, `k`, `helm`, `logs -f`, `login`) step aside and come back on `enter`.
 - Plugins: `@command(..., ui="terminal")` for commands that need the terminal in `ui`; `ctx.attach` inside `ui`'s output pane says so instead of taking the terminal.
 - `ui [PATH]`: a full-screen view of a place, for iTerm2 (the `ui` extra: `pipx inject bcome-eks "textual==8.2.8"`): the place and its facts, what is below with its health, the commands that apply; `enter` goes in, `esc` up, `-` back, `t` light/dark, `q` back to the shell where you ended up. See the guide's Full-screen view page.

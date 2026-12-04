@@ -35,6 +35,7 @@ status:
 | `protected` | `[]` | cluster names (or `parent:child` keys) to treat as `protected: true`. Each must exist in `networks.yml` |
 | `app_labels` | `[app.kubernetes.io/name, app, k8s-app]` | label keys that group resources into apps, in order of preference. See [Navigation](05-navigation.md#apps) |
 | `status` | see below | what `status` counts as a problem. See [Status](#status) |
+| `ui` | `refresh: 15s` | how the [full-screen view](11-full-screen.md) behaves. `refresh`: how often it reads what is below the page again; `0s` turns that off (`r` still refreshes) |
 | `mcp` | nothing served | what `bcome mcp` serves to AI agents: `environments` and `sensitive`. See [Agents](10-agents.md#settings) |
 | `tunnel_ports` | none | the local port `tunnel` uses at a place, when you don't give `PORTS`: path patterns from the top, as `workon` takes them (`*` matches within one segment), to port numbers. The first pattern that matches wins. For a workload or an app, its first pod gets the port and the rest count up from it. Ports you type always win |
 

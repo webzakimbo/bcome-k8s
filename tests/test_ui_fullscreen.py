@@ -340,7 +340,14 @@ async def _leave(app: NodePage, pilot: Any) -> bool:
     return not app.is_running
 
 
-EFFECTS = {"↑ ↓": _move, "enter": _enter, "esc": _esc, "-": _back, ":": _colon, "o": _output, "t": _theme,
+async def _refresh(app: NodePage, pilot: Any) -> bool:
+    calls = len(app.session.root.child("prod").backend.calls)
+    await pilot.press("r")
+    await pilot.pause(0.3)
+    return len(app.session.root.child("prod").backend.calls) > calls
+
+
+EFFECTS = {"r": _refresh, "↑ ↓": _move, "enter": _enter, "esc": _esc, "-": _back, ":": _colon, "o": _output, "t": _theme,
            "?": _keys, "q": _leave}
 
 
@@ -363,3 +370,77 @@ class TestContract:
             return text_of(app, "#keys")
         bar, _, _ = drive(h, "/prod", steps)
         assert all(f"{k.label} {k.short}" in bar for k in KEYS if k.bar) and "move" not in bar
+
+
+class TestHeader:
+    """What the page says about what is below: problems, how fresh it is, and the path to click (D55)."""
+
+    def test_problems_below_are_counted(self, h: Harness) -> None:
+        _, screen, _ = drive(h, "/prod/shop/po", nothing)
+        assert "✗ 1" in screen.texts["#below-title"] and "updated" in screen.texts["#below-title"]
+
+    def test_clicking_the_path_goes_there(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            top = text_of(app, "#top")
+            await pilot.click("#top", offset=(1 + top.index("prod") + 1, 0))
+            await pilot.pause(0.3)
+            return app.place.path
+        place, _, _ = drive(h, "/prod/shop/deploy", steps)
+        assert place == "/prod"
+
+    def test_it_refreshes_on_its_own(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> int:
+            before = len(h.backend.calls)
+            await pilot.pause(1.0)
+            return len(h.backend.calls) - before
+        app_refresh = 0.2
+        from bcome.ui import fullscreen
+        original = fullscreen.NodePage.__init__
+
+        def init(self: NodePage, *args: Any, **kwargs: Any) -> None:
+            original(self, *args, **{**kwargs, "refresh": app_refresh})
+        fullscreen.NodePage.__init__ = init  # type: ignore[method-assign]
+        try:
+            more, _, _ = drive(h, "/prod/shop/po", steps)
+        finally:
+            fullscreen.NodePage.__init__ = original  # type: ignore[method-assign]
+        assert more >= 2
+
+    def test_r_refreshes_now(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> int:
+            before = len(h.backend.calls)
+            await pilot.press("r")
+            await pilot.pause(0.3)
+            return len(h.backend.calls) - before
+        more, _, _ = drive(h, "/prod/shop/po", steps)
+        assert more >= 1
+
+    def test_a_failed_refresh_keeps_the_rows_and_says_stale(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> None:
+            def broken(*args: Any, **kwargs: Any) -> Any:
+                raise KubectlError("connection refused")
+            h.backend.get_json = broken  # type: ignore[method-assign]
+            await pilot.press("r")
+            await pilot.pause(0.4)
+        _, screen, _ = drive(h, "/prod/shop/po", steps)
+        assert "checkout-def" in screen.segments and "stale" in screen.texts["#below-title"] and \
+            "connection refused" in screen.texts["#below-title"]
+
+    def test_a_place_that_went_away_falls_back_to_its_parent(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> str:
+            h.backend.namespaces["shop"] = [o for o in h.backend.namespaces["shop"]
+                                            if o["metadata"]["name"] != "checkout-abc"]
+            await pilot.press("r")
+            await pilot.pause(0.4)
+            return app.place.path
+        place, _, _ = drive(h, "/prod/shop/po/checkout-abc", steps)
+        assert place == "/prod/shop/po"
+
+    def test_a_refresh_leaves_the_command_line_alone(self, h: Harness) -> None:
+        async def steps(app: NodePage, pilot: Any) -> list[Any]:
+            await pilot.press("colon", "s")
+            app.action_refresh()
+            await pilot.pause(0.4)
+            return [app.focused is app.query_one("#line"), app.query_one("#line").value]
+        (focused, value), _, _ = drive(h, "/prod/shop/po", steps)
+        assert focused and value == "s"

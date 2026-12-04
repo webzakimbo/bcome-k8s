@@ -10,12 +10,12 @@ bcome dev ui                   # straight from your own shell
 
 ## What it shows
 
-- **At the top:** the path you are at. A protected environment is a red band that says so.
+- **At the top:** the path you are at; click a part of it to go there. A protected environment is a red band that says so.
 - **The place:** what it is, and a few facts: an environment's account, region and cluster; an object's kind, status, age and image.
-- **Below:** what is under it, with each thing's health as a glyph, a word and a colour (✓ fine, ! degraded, ✗ broken). Things you can go into end in `›`.
+- **Below:** what is under it, with each thing's health as a glyph, a word and a colour (✓ fine, ! degraded, ✗ broken). Things you can go into end in `›`. Above the list: how many there are, how many are broken or degraded, and how long ago they were read.
 - **The command bar:** the commands that apply here, as `help` lists them, less the ones the page does itself (`ls`, `cd`). Click one to run it.
 
-What is below is loaded in the background, so the screen never waits; a place that can't be read says why.
+What is below is loaded in the background, so the screen never waits; a place that can't be read says why. It is read again every 15 seconds (`ui: refresh` in [settings](04-settings.md)), or now with `r`, keeping your highlight. If a refresh fails (off the VPN, say), the last rows stay, marked stale with the reason. If the place itself has gone (a pod replaced), the page moves to the level above and says so.
 
 ## Keys
 
@@ -23,10 +23,11 @@ What is below is loaded in the background, so the screen never waits; a place th
 |---|---|
 | `↑ ↓` | move the highlight; it never changes where you are (mouse: scroll) |
 | `enter` | go into the highlighted row (mouse: click a row twice) |
-| `esc` | go up; the highlight lands on where you came from |
+| `esc` | go up; the highlight lands on where you came from (mouse: click a part of the path at the top) |
 | `-` | go back to the previous place |
 | `:` | type a command to run here, as in the shell (mouse: click a command in the bar) |
 | `o` | show or hide the output pane |
+| `r` | read what is below again now (it also refreshes on its own: `ui: refresh` in settings) |
 | `t` | switch between light and dark |
 | `?` | list these keys |
 | `q` | back to the shell, at the place you reached |

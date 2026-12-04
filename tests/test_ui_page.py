@@ -84,3 +84,10 @@ class TestKeys:
         page = guide_text("11-full-screen.md")
         for row in KEYS:
             assert f"| `{row.label}`" in page, row.label
+
+
+class TestProblems:
+    def test_counted_below(self, h: Harness) -> None:
+        from bcome.ui.page import problems
+        assert problems(rows_of(h.session.resolve("/prod/shop/po"))) == (1, 0)
+        assert problems(rows_of(h.session.resolve("/prod"))) == (0, 0)

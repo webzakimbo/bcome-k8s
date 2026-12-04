@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from bcome.commands.table import Command, CommandTable
-from bcome.k8s.model import Status, short_image
+from bcome.k8s.model import Health, Status, short_image
 from bcome.tree import ClusterNode, ContainerNode, Node, ResourceNode
 
 @dataclass(frozen=True)
@@ -24,11 +24,14 @@ class Key:
 KEYS: tuple[Key, ...] = (
     Key("↑ ↓", "move the highlight; it never changes where you are", "move", mouse="scroll", bar=False),
     Key("enter", "go into the highlighted row", "go in", mouse="click a row twice"),
-    Key("esc", "go up; the highlight lands on where you came from", "up", ("escape",), "up"),
+    Key("esc", "go up; the highlight lands on where you came from", "up", ("escape",), "up",
+        mouse="click a part of the path at the top"),
     Key("-", "go back to the previous place", "back", ("minus",), "previous"),
     Key(":", "type a command to run here, as in the shell", "command", ("colon",), "command_line",
         mouse="click a command in the bar"),
     Key("o", "show or hide the output pane", "output", ("o",), "output"),
+    Key("r", "read what is below again now (it also refreshes on its own: `ui: refresh` in settings)", "refresh",
+        ("r",), "refresh"),
     Key("t", "switch between light and dark", "light/dark", ("t",), "theme"),
     Key("?", "list these keys", "keys", ("question_mark",), "keys"),
     Key("q", "back to the shell, at the place you reached", "back to the shell", ("q",), "leave"),
@@ -74,6 +77,12 @@ def facts_of(node: Node, now: datetime | None = None) -> list[tuple[str, str]]:
         c = node.container
         return [("image", c.image), ("status", c.status.text), ("restarts", str(c.restarts))]
     return []
+
+
+def problems(rows: list[Row]) -> tuple[int, int]:
+    """How many things below are broken, and how many degraded: the page's header counts them."""
+    health = [r.status.health for r in rows if r.status is not None]
+    return health.count(Health.BAD), health.count(Health.WARN)
 
 
 def needs_words(command: Command) -> bool:

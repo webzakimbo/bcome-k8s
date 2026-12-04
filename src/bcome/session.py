@@ -121,19 +121,19 @@ class Session:
         self._stale = False
         old = self.cwd.path
         try:
-            self.cwd = self._nearest(old)
+            self.cwd = self.nearest(old)
         except BcomeError:
             if strict:
                 raise
             return
         try:
-            self.previous = self._nearest(self.previous.path)
+            self.previous = self.nearest(self.previous.path)
         except BcomeError:
             self.previous = self.cwd
         if self.cwd.path != old:
             self.report(render.warning(f"{old} no longer exists; moved to {self.cwd.path}"))
 
-    def _nearest(self, path: str) -> Node:
+    def nearest(self, path: str) -> Node:
         """The node at a path, or at the closest level above it that still exists."""
         while True:
             try:

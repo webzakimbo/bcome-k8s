@@ -7,6 +7,7 @@ that apply there in a bar. Loading what is below runs in a worker thread, so the
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any
@@ -24,7 +25,7 @@ from textual.widgets import DataTable, Input, RichLog, Static
 from bcome.errors import BcomeError
 from bcome.k8s.model import Health, Status
 from bcome.tree import Node
-from bcome.ui.page import KEYS, Row, commands_at, facts_of, needs_words, rows_of
+from bcome.ui.page import KEYS, Row, commands_at, facts_of, needs_words, problems, rows_of
 from bcome.ui.runner import Outcome, needs_terminal, run_captured, run_in_terminal
 from bcome.ui.theme import PALETTE, UI_ROLES, terminal_background, ui_theme
 
@@ -125,8 +126,12 @@ class NodePage(App[Node]):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding(key, k.action, k.short) for k in KEYS for key in k.keys]  # the contract (page.KEYS)
 
-    def __init__(self, session: Any, start: Node, mode: str | None = None) -> None:
+    def __init__(self, session: Any, start: Node, mode: str | None = None, refresh: float | None = None) -> None:
         super().__init__()
+        settings = session.root.project.settings.ui
+        self.refresh_seconds = refresh if refresh is not None else settings.refresh.total_seconds()
+        self._loaded_at: float | None = None  # when what is below was last read
+        self._stale: BcomeError | None = None  # why the last refresh failed, while the rows shown are older
         self.session, self.place, self.previous = session, start, None
         self.mode = mode or terminal_background()
         for each in ("dark", "light"):
@@ -134,6 +139,7 @@ class NodePage(App[Node]):
         self.theme = f"bcome-{self.mode}"
         self._token = 0
         self._rows: list[Row] = []
+        self._error: BcomeError | None = None  # why what is below couldn't be read at all
         self.running: str | None = None  # the command line running into the output pane
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
@@ -162,6 +168,9 @@ class NodePage(App[Node]):
         self.query_one("#keys", Static).update(Text.assemble(*[
             part for k in KEYS if k.bar for part in ((k.label, f"bold {PALETTE['blue']}"), f" {k.short}   ")]))
         self.go(self.place, record=False)
+        self.set_interval(1, self._draw_title)  # the age ticks
+        if self.refresh_seconds > 0:
+            self.set_interval(self.refresh_seconds, self.action_refresh)
 
     # ── where you are ──
     def go(self, node: Node, record: bool = True, select: str | None = None) -> None:
@@ -174,22 +183,49 @@ class NodePage(App[Node]):
         self._draw_here()
         self._draw_commands()
         self.query_one(DataTable).clear()
+        self._rows, self._loaded_at, self._stale, self._error = [], None, None, None
         self.query_one("#below-title", Static).update(Text.assemble(("◌ ", PALETTE["blue"]), "loading…"))
         self._token += 1
         self.run_worker(partial(self._load, node, self._token, select), thread=True, exclusive=True, group="load")
 
-    def _load(self, node: Node, token: int, select: str | None) -> None:
-        """In a worker thread: what is below may be a kubectl call away."""
-        try:
-            rows, error = rows_of(node), None
-        except BcomeError as exc:
-            rows, error = [], exc
-        self.call_from_thread(self._fill, token, rows, error, select)
+    def action_refresh(self) -> None:
+        """Read what is below again, keeping the highlight; skipped while a command or a dialog has the page."""
+        if self.running is not None or len(self.screen_stack) > 1 or self._loaded_at is None:
+            return
+        self._token += 1
+        self.run_worker(partial(self._load, self.place, self._token, self._highlighted(), True), thread=True,
+                        exclusive=True, group="load")
 
-    def _fill(self, token: int, rows: list[Row], error: BcomeError | None, select: str | None) -> None:
+    def _load(self, node: Node, token: int, select: str | None, refresh: bool = False) -> None:
+        """In a worker thread: what is below may be a kubectl call away. A refresh forgets what is cached
+        first, as after a change, and falls back to the nearest place above if this one has gone."""
+        place, rows, error = node, [], None
+        try:
+            if refresh:
+                self.session.changed(node)
+                place = self.session.nearest(node.path)
+            rows = rows_of(place)
+        except BcomeError as exc:
+            error = exc
+        self.call_from_thread(self._fill, token, rows, error, select, place, refresh)
+
+    def _fill(self, token: int, rows: list[Row], error: BcomeError | None, select: str | None,
+              place: Node | None = None, refresh: bool = False) -> None:
         if token != self._token:
             return  # the user moved on
-        self._rows = rows
+        if refresh and error is not None:
+            self._stale = error  # keep what is shown, and say it is old
+            self._draw_title()
+            return
+        if place is not None and place is not self.place:
+            if place.path != self.place.path:
+                self.notify(f"{self.place.path} no longer exists; moved to {place.path}", severity="warning")
+            self.place = place
+            self._draw_top()
+            self._draw_here()
+            self._draw_commands()
+        self._rows, self._error, self._stale = rows, error, None
+        self._loaded_at = time.monotonic() if error is None else None
         table = self.query_one(DataTable)
         table.clear()
         for row in rows:
@@ -197,17 +233,36 @@ class NodePage(App[Node]):
             if row.opens:
                 name.append(" ›", style=self.role("muted"))
             table.add_row(name, self._status(row.status), Text(row.info, style=self.role("muted")), key=row.segment)
-        title = self.query_one("#below-title", Static)
-        if error is not None:
-            title.update(Text(f"✗ {error.message}" + (f" → {error.hint}" if error.hint else ""), style=PALETTE["red"]))
-        elif rows:
-            title.update(Text(f"BELOW · {len(rows)}", style=f"bold {self.role('muted')}"))
-        else:
-            title.update(Text("NOTHING BELOW · its commands are in the bar", style=self.role("muted")))
+        self._draw_title()
         segments = [row.segment for row in rows]
         if select in segments:
             table.move_cursor(row=segments.index(select))
-        table.focus()
+        if not refresh or self.focused is None:
+            table.focus()  # a refresh never takes the cursor from the command line
+
+    def _draw_title(self) -> None:
+        """Above the list: how many, how many are broken or degraded, and how old the reading is."""
+        title = self.query_one("#below-title", Static)
+        error = getattr(self, "_error", None)
+        if error is not None:
+            title.update(Text(f"✗ {error.message}" + (f" → {error.hint}" if error.hint else ""), style=PALETTE["red"]))
+            return
+        if self._loaded_at is None:
+            return  # still loading
+        rows = self._rows
+        text = Text(f"BELOW · {len(rows)}" if rows else "NOTHING BELOW · its commands are in the bar",
+                    style=f"bold {self.role('muted')}" if rows else self.role("muted"))
+        bad, warn = problems(rows)
+        if bad:
+            text.append(f"   ✗ {bad} broken", style=PALETTE["red"])
+        if warn:
+            text.append(f"   ! {warn} degraded", style=PALETTE["yellow"])
+        age = _age(time.monotonic() - self._loaded_at)
+        if self._stale is not None:
+            text.append(f"   stale: {self._stale.message} · read {age} ago", style=PALETTE["yellow"])
+        else:
+            text.append(f"   updated {age} ago", style=self.role("muted"))
+        title.update(text)
 
     def _status(self, status: Status | None) -> Text:
         if status is None or not status.text:
@@ -217,10 +272,24 @@ class NodePage(App[Node]):
                              (status.text, colour if status.health in (Health.WARN, Health.BAD) else self.role("body")))
 
     def _draw_top(self) -> None:
+        """The path as a breadcrumb: each part goes there when clicked."""
         top = self.query_one("#top", Static)
         protected = bool(getattr(self.place, "protected", False))
         top.set_class(protected, "protected")
-        text = Text(self.place.path, style="bold" if protected else self.role("emph"))
+        style = Style(bold=True) if protected else Style(color=self.role("emph"))
+        text = Text()
+        node: Node | None = self.place
+        crumbs: list[Node] = []
+        while node is not None:
+            crumbs.insert(0, node)
+            node = node.parent
+        for crumb in crumbs:
+            if crumb.parent is None:
+                text.append("/", style=style + Style(meta={"@click": "app.goto('/')"}))
+                continue
+            text.append(crumb.segment, style=style + Style(meta={"@click": f"app.goto({crumb.path!r})"}))
+            if crumb is not self.place:
+                text.append("/", style=style)
         if protected:
             text.append("   PROTECTED: changes ask for the name")
         top.update(text)
@@ -355,6 +424,12 @@ class NodePage(App[Node]):
         self.theme = f"bcome-{self.mode}"
         self.go(self.place, record=False, select=self._highlighted())
 
+    def action_goto(self, path: str) -> None:
+        try:
+            self.go(self.session.resolve(path))
+        except BcomeError as exc:
+            self.notify(exc.message, severity="error")
+
     def action_keys(self) -> None:
         self.push_screen(KeysScreen(UI_ROLES[self.mode]))
 
@@ -366,6 +441,11 @@ class NodePage(App[Node]):
         if not self._rows or table.cursor_row >= len(self._rows):
             return None
         return self._rows[table.cursor_row].segment
+
+
+def _age(seconds: float) -> str:
+    seconds = int(seconds)
+    return f"{seconds}s" if seconds < 60 else f"{seconds // 60}m" if seconds < 3600 else f"{seconds // 3600}h"
 
 
 def run_page(session: Any, start: Node) -> Node | None:

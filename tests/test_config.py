@@ -327,3 +327,28 @@ class TestEnvironmentTimeout:
         with pytest.raises(ConfigError, match="'environment_timeout' must be a duration"):
             load_settings(self.write(tmp_path, "environment_timeout: soon\n"))
 
+
+
+class TestUiSettings:
+    """`ui:` in bcome-eks.yml: how the full-screen view behaves (D55)."""
+
+    def write(self, tmp_path: Path, text: str) -> Path:
+        path = tmp_path / "bcome-eks.yml"
+        path.write_text(text)
+        return path
+
+    def test_default_refresh(self, tmp_path: Path) -> None:
+        assert load_settings(self.write(tmp_path, "{}\n")).ui.refresh == timedelta(seconds=15)
+
+    def test_set_and_off(self, tmp_path: Path) -> None:
+        assert load_settings(self.write(tmp_path, "ui:\n  refresh: 1m\n")).ui.refresh == timedelta(minutes=1)
+        assert load_settings(self.write(tmp_path, "ui:\n  refresh: 0s\n")).ui.refresh == timedelta(0)
+
+    @pytest.mark.parametrize("text, message", [
+        ("ui: fast\n", "'ui' must be a mapping"),
+        ("ui:\n  colour: red\n", "'ui': unknown key 'colour'"),
+        ("ui:\n  refresh: often\n", "'ui: refresh' must be a duration"),
+    ])
+    def test_invalid(self, tmp_path: Path, text: str, message: str) -> None:
+        with pytest.raises(ConfigError, match=message):
+            load_settings(self.write(tmp_path, text))

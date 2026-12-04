@@ -91,7 +91,7 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 
 - [x] Run commands from the page: the bar's commands clickable, `:` to type one, output in a pane beside BELOW, a prompt as a dialog, commands that need the terminal stepping aside (`Command.terminal`) (D54)
 
-- [ ] The node page: header (status, facts, problems below, sparkline), BELOW, the commands-here bar from each `Command`'s `applies`, the key bar; `enter`, `esc`, `-`, the breadcrumb; live refresh with age and staleness
+- [x] The node page: header (status, facts, problems below), BELOW, the commands-here bar from each `Command`'s `applies`, the key bar; `enter`, `esc`, `-`, the breadcrumb; live refresh with age and staleness (D53–D55; the sparkline moved to Later: it needs history)
 - [x] The behaviour contract: one table of keys and mouse actions that drives `?`, the key bars and a Pilot test per row (`page.KEYS`; the guide's table is checked against it)
 - [ ] Panes beside a narrowed BELOW; the kubectl and Helm pane reusing `toolshell.py` (completion, pipes, `\`, changes confirmed), blocks, linked output, scope following both ways, one session per cluster
 - [ ] The `:` command line through `Session.run_line`, the command log, `Ctrl-P` "go to"
@@ -113,6 +113,8 @@ The user installed `v0.4.0.dev1` on the machine with the client project and trie
 - [ ] Tried on dev with one agent (the user's go-ahead first)
 
 ## Later
+
+- [ ] `ui`: a sparkline of a place's health over time on the node page (needs bcome to keep history; D55)
 
 - [ ] Phase 3: read the cluster with an in-process client (token via boto3/STS), removing the ~0.5–1 s token delay per call; `bcome ctx` to hand bcome's context to other tools (after `ui`, D38)
 - [ ] An embedded terminal in a pane, if splits feel wrong in use (D41)

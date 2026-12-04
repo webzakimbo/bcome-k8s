@@ -28,8 +28,9 @@ _CLUSTER_KEYS = {
     "profile", "protected", "namespaces",
 }
 _SETTINGS_KEYS = {"kubeconfig", "kubectl_bin", "aws_bin", "helm_bin", "default_region", "request_timeout",
-                  "app_labels", "protected", "tunnel_ports", "status", "mcp", "environment_timeout"}
+                  "app_labels", "protected", "tunnel_ports", "status", "mcp", "environment_timeout", "ui"}
 _MCP_KEYS = {"environments", "sensitive"}
+_UI_KEYS = {"refresh"}
 _STATUS_KEYS = {"restarts", "pending", "ignore"}
 _DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 
@@ -83,6 +84,13 @@ class McpSettings:
 
 
 @dataclass(frozen=True)
+class UiSettings:
+    """How `bcome ui` behaves (D55)."""
+
+    refresh: timedelta = timedelta(seconds=15)  # how often the page re-reads what is below; 0 turns it off
+
+
+@dataclass(frozen=True)
 class Settings:
     kubeconfig: Path = field(default_factory=lambda: Path.home() / ".kube" / "bcome-eks")
     kubectl_bin: str = "kubectl"
@@ -96,6 +104,7 @@ class Settings:
     tunnel_ports: tuple[tuple[str, int], ...] = ()  # (absolute path pattern, local port), in file order
     status: StatusSettings = field(default_factory=StatusSettings)
     mcp: McpSettings = field(default_factory=McpSettings)
+    ui: UiSettings = field(default_factory=UiSettings)
 
 
 @dataclass(frozen=True)
@@ -230,6 +239,9 @@ def load_settings(path: Path) -> Settings:
         if name == "environment_timeout":
             values[name] = _duration(path, value, "'environment_timeout'")
             continue
+        if name == "ui":
+            values[name] = _ui_settings(path, value)
+            continue
         if name in ("app_labels", "protected"):
             if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value) or \
                     (name == "app_labels" and not value):
@@ -241,6 +253,19 @@ def load_settings(path: Path) -> Settings:
             raise ConfigError(f"{path}: '{name}' must be a string")
         values[name] = Path(value).expanduser() if name == "kubeconfig" else value
     return Settings(**values)
+
+
+def _ui_settings(path: Path, value: Any) -> UiSettings:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: 'ui' must be a mapping (keys: {', '.join(sorted(_UI_KEYS))})")
+    for key in value:
+        if key not in _UI_KEYS:
+            raise ConfigError(f"{path}: 'ui': unknown key '{key}' (allowed: {', '.join(sorted(_UI_KEYS))})")
+    if "refresh" in value:
+        if value["refresh"] in ("0", 0):
+            return UiSettings(refresh=timedelta(0))
+        return UiSettings(refresh=_duration(path, value["refresh"], "'ui: refresh'"))
+    return UiSettings()
 
 
 def _mcp_settings(path: Path, value: Any) -> McpSettings:

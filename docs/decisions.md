@@ -388,3 +388,14 @@ Decided on 4 December 2026, after the user tried `v0.4.0.dev3` in iTerm2 and ask
 - **kubectl without a terminal:** while captured, `run_interactive` streams kubectl's output back as lines (`restart`, `scale`, `trigger`, one pod's `logs`); helm and pipelines need the terminal and say so.
 - **One at a time:** a second command waits for the first; stopping a running one, and long-running output (`logs -f` in a pane), come with the logs pane.
 
+## D55. The page stays fresh: refresh, age and staleness; a breadcrumb
+
+Decided on 4 December 2026, building M7.
+
+- **Refresh by re-reading, not watching:** every `ui: refresh` (15 seconds by default, a setting in `bcome-eks.yml` like the others, `0s` off) the page forgets what is cached for its namespace or cluster (`Session.changed`, as after a change) and reads what is below again, in a worker. One `kubectl get` per place shown is cheap and works the same for every kind; watches (`kubectl get -w`, or the in-process client of D38) can come later behind the same call. `r` refreshes at once.
+- **Age and staleness are shown, never hidden:** the header says how long ago the rows were read. A failed refresh keeps the last rows and says "stale" with the reason, rather than emptying the page while a cluster is briefly unreachable. A refresh waits while a command runs or a dialog is open, and never takes the cursor from the command line.
+- **A place that has gone** (a pod replaced by its deployment) moves the page to the nearest level above, with a notice: `Session.nearest`, the same rule the shell uses after a reload.
+- **Problems below are counted** in the header (broken, degraded) from the rows' own health, so a long list says at once whether anything in it needs you.
+- **The path is a breadcrumb:** each part is clickable, the mouse equivalent of `esc` repeated.
+- **Not yet:** a sparkline of the place's history needs history bcome doesn't keep; it moves to Later.
+
