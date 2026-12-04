@@ -33,7 +33,7 @@ These hand your terminal to kubectl. Ctrl-C stops them and returns you to bcome.
 | `logs [PATH] [-f] [--no-follow] [--tail TAIL] [-c CONTAINER] [-a] [-p] [--max-pods MAX_PODS]` | a pod, container, workload or job; or a namespace, app, pod list or view | the last 100 lines, then new lines as they arrive until Ctrl-C. When output is piped it prints and stops; `--no-follow` does that at a terminal too, and `-f` forces following. Shows the app container: the pod's `kubectl.kubernetes.io/default-container` annotation, else its only non-init container. `-c` picks another, `-a` shows every container (sidecars and init containers included) with a prefix. `-p` shows the previous (crashed) container. On a namespace, an app or a pod list it shows [every pod at once](#logs-of-several-pods) |
 | `shell [PATH] [-c CONTAINER] [--command COMMAND]` | a pod, container or workload | `kubectl exec -it … /bin/sh`. On a workload it picks a ready pod. `--command bash` for another shell |
 | `exec [PATH] [-c CONTAINER] COMMAND...` | a pod, container or workload | run one command: `exec -- ls -la /tmp`. Put the path before `--`: `exec po/catalog-api-x -- env` |
-| `tunnel [PATH] [PORTS]` | a pod, container, service, deployment or statefulset | `kubectl port-forward`. `PORTS` is `8080` or `9000:8080` (local:remote); without it, the first port of the service or container. In the bcome shell the tunnel runs in the background, held by bcome until you stop it or leave bcome, so you can open several and keep working; `tunnels` lists them. From your own shell (`bcome PATH tunnel`) it stays in the foreground until Ctrl-C |
+| `tunnel [PATH] [PORTS]` | a pod, container, service, workload or app | `kubectl port-forward`. `PORTS` is `8080` or `9000:8080` (local:remote); without it, the first port of the service or container. A workload, an app or a selection gets one tunnel per pod, on local ports counting up from the first (`9000`, `9001`, …, skipping any in use), at most 20; pods that can't serve (crashing, pending, finished) are skipped and named. In the bcome shell the tunnel runs in the background, held by bcome until you stop it or leave bcome, so you can open several and keep working; `tunnels` lists them. From your own shell (`bcome PATH tunnel`) it stays in the foreground until Ctrl-C |
 | `tunnels [{stop,restart}] [NUMBER\|all] [-o {json,yaml}]` | anywhere | the tunnels bcome holds: number, local address, path, target, status (`up`, or `down` with kubectl's last word) and age. `tunnels stop 2` stops one, `tunnels stop all` every one, `tunnels restart 2` starts one again. `-o` gives them as data |
 | `k [ARGS...]` | inside a cluster | on its own, open the [kubectl shell](#the-kubectl-shell). With arguments, run that one kubectl command against this cluster, and this namespace when you are in one: `k get pods -o wide`, `k top pods`. `kubectl` is another name for it |
 
@@ -79,8 +79,8 @@ dev shop [3 selected] ❯ workon --clear
 |---|---|
 | runs on each selected target in turn | `describe`, `yaml`, `env`, `decode`, `events`, `exec`, `restart`, `scale`, `trigger`, and plugin commands unless they say otherwise |
 | runs once for each selected namespace, or environment | `k ARGS...`, `helm ARGS...` (namespace); `login` (environment) |
-| runs on all of them at once | `logs` |
-| is refused, because it needs one place | `shell`, `tunnel`, and `k` or `helm` without arguments (the shells) |
+| runs on all of them at once | `logs`, `tunnel` (one tunnel per pod) |
+| is refused, because it needs one place | `shell`, and `k` or `helm` without arguments (the shells) |
 | ignores it | `ls`, `cd`, `go`, `tree`, `reload`, `help`, `workon`, `tunnels`, `exit` |
 
 - **Targets a command doesn't apply to** are skipped, and the skipped paths are listed. If none apply, the command says so.

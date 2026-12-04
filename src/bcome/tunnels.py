@@ -83,6 +83,16 @@ class Tunnels:
             raise NotFoundError(f"No tunnel {number}", hint=f"Tunnels held: {known}. `tunnels` lists them.")
         return found
 
+    def next_free(self, start: int) -> int:
+        """The first local port from START that no tunnel holds and nothing else listens on."""
+        held = {t.local for t in self.all()}
+        port = start
+        while port in held or not self._is_free(port):
+            port += 1
+            if port > 65535:
+                raise UsageError(f"No free local port from {start}", hint="Stop some tunnels: tunnels stop all")
+        return port
+
     def open(self, backend: Any, namespace: str | None, target: str, path: str, remote: int, local: int,
              held_by: str = "you") -> Tunnel:
         """Start a tunnel and return it once localhost:LOCAL answers; raise and hold nothing if it doesn't."""

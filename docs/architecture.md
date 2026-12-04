@@ -121,6 +121,7 @@ Every place has exactly one path. Nodes are built lazily and cached.
 - **Watching:** `check()` marks a tunnel `down` when its kubectl has exited. The shell's toolbar calls it each time it draws (`⇄ 2 tunnels (1 down)`), and `tunnels` before it lists. `restart(t)` starts kubectl again; `stop(t)`, `stop_all()`.
 - **Background or foreground:** `run_shell` sets `Session.holds_tunnels`, so `tunnel` in the shell returns at once and the tunnel stays. Elsewhere (`bcome PATH tunnel`, piped input) `tunnel` calls `Tunnels.hold([t])`, which polls until Ctrl-C or until the tunnel goes down, then stops it.
 - **Lifetime:** `Session.close()` stops everything held and says how many; `run_shell` and the CLI call it on the way out, so no tunnel outlives the process.
+- **One per pod:** `cmd_tunnel` takes `session.targets` (`many="together"`, so a `workon` selection arrives whole) and turns each into what it reaches (`_tunnel_targets`): a pod or a service itself, every pod of a workload or an app otherwise, each with the path it is reached by below that place. Duplicates are dropped by cluster, namespace and kubectl target. Pods that can't serve (`_cannot_serve`: not running, or bad health) are skipped and named. The first tunnel gets the given local port (or the remote one), the rest `Tunnels.next_free` from there; at most `MAX_TUNNELS` (20). One failing doesn't stop the rest; it is reported as a warning.
 - **Thread safety:** the list is guarded by a lock, because prompt_toolkit draws the toolbar while commands change the registry.
 
 ## Plugins (`plugins.py`)

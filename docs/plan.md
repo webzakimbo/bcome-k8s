@@ -37,7 +37,7 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 
 - [x] A tunnel registry in the bcome process: target path, local and remote ports, held by (user or plugin), status (connecting, up, reconnecting, failed, pod gone), start time; `kubectl port-forward` through `Backend.spawn`
 - [x] `tunnel` in the shell runs in the background
-- [ ] On an app, a workload or a `workon` selection, one tunnel per pod, each on its own local port
+- [x] On an app, a workload or a `workon` selection, one tunnel per pod, each on its own local port
 - [ ] Kept alive: restart a tunnel to a service or workload when its pod goes; mark a pod tunnel "pod gone" and offer a sibling
 - [x] `tunnels`, `tunnels stop ID|all`, `tunnels restart ID` (a command of its own: `tunnel`'s first word is a path); quitting says how many tunnels it closes
 - [x] One-shot `bcome PATH tunnel` from the user's shell stays in the foreground, as today (D44)

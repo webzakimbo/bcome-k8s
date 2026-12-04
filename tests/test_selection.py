@@ -324,7 +324,7 @@ class TestTogether:
 
 
 class TestOnePlace:
-    @pytest.mark.parametrize("line", ["shell", "tunnel", "k", "helm"])
+    @pytest.mark.parametrize("line", ["shell", "k", "helm"])
     def test_refused_while_a_selection_is_set(self, h: Harness, line: str) -> None:
         h.run("cd dev/shop/po/checkout-abc")
         h.run("workon /*/shop/po/checkout-abc")
@@ -336,6 +336,14 @@ class TestOnePlace:
         h.run("workon /*/shop/po/checkout-abc")
         h.run("shell /dev/shop/po/checkout-abc")
         assert h.backend.interactive_calls[-1][0][:3] == ["exec", "-it", "checkout-abc"]
+
+
+class TestTunnelOnASelection:
+    def test_one_tunnel_per_selected_pod_across_environments(self, h: Harness) -> None:
+        h.run("workon /*/shop/po/checkout-abc")
+        h.run("tunnel 9000:8080")
+        assert [(args[2], ns) for args, ns in h.spawned] == [("9000:8080", "shop"), ("9001:8080", "shop")]
+        assert len({id(p) for p in h.procs}) == 2
 
 
 class TestHelp:

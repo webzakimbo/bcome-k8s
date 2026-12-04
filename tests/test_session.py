@@ -17,6 +17,7 @@ from bcome.session import Session
 from bcome.tunnels import Tunnels
 from bcome.tree import build_tree
 from bcome.ui.theme import make_console
+from tests import factories as f
 from tests.fakes import FakeBackend, FakeProc, cluster_backend
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -432,6 +433,73 @@ class TestTunnels:
         held.buf.truncate()
         held.session.close()
         assert "Closed 1 tunnel" in held.buf.getvalue() and held.procs[0].terminated
+
+    def test_a_workload_opens_one_tunnel_per_pod_that_can_serve(self, held: Harness) -> None:
+        held.backend.namespaces["shop"].append(f.pod("checkout-ghi", labels={"app": "checkout"}))
+        out = held.run("tunnel prod/shop/deploy/checkout 9000:8080")
+        assert held.spawned == [(["port-forward", "pod/checkout-abc", "9000:8080"], "shop"),
+                                (["port-forward", "pod/checkout-ghi", "9001:8080"], "shop")]
+        assert "Tunnel 1: localhost:9000 → pod/checkout-abc:8080" in out
+        assert "Tunnel 2: localhost:9001 → pod/checkout-ghi:8080" in out
+        assert "Skipped checkout-def: CrashLoopBackOff" in out
+        paths = [t.path for t in held.session.tunnels.all()]
+        assert paths == ["/prod/shop/deploy/checkout/checkout-abc", "/prod/shop/deploy/checkout/checkout-ghi"]
+
+    def test_an_app_opens_one_per_pod(self, held: Harness) -> None:
+        held.run("tunnel prod/shop/app/checkout 9000:8080")
+        assert [a[0][1] for a in held.spawned] == ["pod/checkout-abc"]
+        assert held.session.tunnels.all()[0].path == "/prod/shop/app/checkout/po/checkout-abc"
+
+    def test_local_ports_count_up_past_ones_already_held(self, held: Harness) -> None:
+        held.backend.namespaces["shop"].append(f.pod("checkout-ghi", labels={"app": "checkout"}))
+        held.run("tunnel prod/shop/svc/checkout 9001:8080")
+        held.run("tunnel prod/shop/deploy/checkout 9000:8080")
+        assert [a[0][2] for a in held.spawned] == ["9001:8080", "9000:8080", "9002:8080"]
+
+    def test_without_ports_each_pod_uses_its_own_port_from_the_remote_up(self, held: Harness) -> None:
+        held.backend.namespaces["shop"].append(f.pod("checkout-ghi", labels={"app": "checkout"}))
+        held.backend.namespaces["shop"][1]["spec"]["containers"][0]["ports"] = [{"containerPort": 8080}]
+        held.backend.namespaces["shop"][-1]["spec"]["containers"][0]["ports"] = [{"containerPort": 8080}]
+        held.run("tunnel prod/shop/deploy/checkout")
+        assert [a[0][2] for a in held.spawned] == ["8080:8080", "8081:8080"]
+
+    def test_a_selection_opens_a_tunnel_for_each_target(self, held: Harness) -> None:
+        held.run("workon prod/shop/po/checkout-abc prod/shop/svc/checkout")
+        held.run("tunnel 9000:8080")
+        assert sorted(a[0][1] for a in held.spawned) == ["pod/checkout-abc", "service/checkout"]
+
+    def test_nothing_that_can_serve(self, held: Harness) -> None:
+        held.backend.namespaces["shop"] = [p for p in held.backend.namespaces["shop"]
+                                           if p["metadata"]["name"] != "checkout-abc"]
+        out = held.run("tunnel prod/shop/deploy/checkout 9000:8080")
+        assert "No pods to tunnel to" in out and "checkout-def: CrashLoopBackOff" in out
+        assert held.spawned == []
+
+    def test_one_pod_failing_does_not_stop_the_others(self, held: Harness) -> None:
+        held.backend.namespaces["shop"].append(f.pod("checkout-ghi", labels={"app": "checkout"}))
+        original = held.spawn
+
+        def spawn(args: list[str], namespace: str | None = None) -> FakeProc:
+            proc = original(args, namespace)
+            if args[1] == "pod/checkout-abc":
+                proc.exit_code, proc.stderr = 1, io.StringIO("error: pod not ready\n")
+            return proc
+        held.backend.spawn = spawn  # type: ignore[method-assign]
+        held.session.tunnels = Tunnels(connect=lambda port: False, is_free=lambda port: True, now=lambda: NOW, wait=0.2)
+        out = held.run("tunnel prod/shop/deploy/checkout 9000:8080")
+        assert "No tunnel to /prod/shop/deploy/checkout/checkout-abc" in out and "pod not ready" in out
+
+    def test_too_many_pods(self, held: Harness) -> None:
+        held.backend.namespaces["shop"] += [f.pod(f"checkout-{i:02d}", labels={"app": "checkout"}) for i in range(21)]
+        out = held.run("tunnel prod/shop/deploy/checkout 9000:8080")
+        assert "22 pods" in out and "20 at most" in out and held.spawned == []
+
+    def test_one_shot_holds_them_all_in_the_foreground(self, h: Harness) -> None:
+        h.backend.namespaces["shop"].append(f.pod("checkout-ghi", labels={"app": "checkout"}))
+        out = h.run("tunnel prod/shop/deploy/checkout 9000:8080")
+        assert "Forwarding localhost:9000 → pod/checkout-abc:8080" in out
+        assert "Forwarding localhost:9001 → pod/checkout-ghi:8080" in out and "Ctrl-C to stop" in out
+        assert len(h.session.tunnels) == 0 and all(p.terminated for p in h.procs)
 
     def test_one_shot_stays_in_the_foreground_until_ctrl_c(self, h: Harness) -> None:
         out = h.run("tunnel prod/shop/svc/checkout 9000:8080")

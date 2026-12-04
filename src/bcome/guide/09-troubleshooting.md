@@ -13,7 +13,7 @@ Run any command with `bcome --debug` to see each kubectl and aws call, its exit 
 | `'helm' not found on PATH` | Helm isn't installed; only `helm` needs it | install Helm 3, or set `helm_bin` in [settings](04-settings.md) |
 | `/prod/store has 57 pods to show; logs streams 20 at most` | `logs` on a namespace runs one kubectl for each pod | go to an app or a workload, or pass `--max-pods` |
 | `/prod/store is outside the selection` | a `workon` selection is set, and `cd` only goes to selected places, above or below them | `workon --add PATH`, or `workon --clear` |
-| `'shell' works on one place, and a selection is set` | shells and tunnels need one target | give a path (`shell po/x`), or `workon --clear` |
+| `'shell' works on one place, and a selection is set` | shells need one target | give a path (`shell po/x`), or `workon --clear` |
 | `stopped after the first failure; 2 targets not run: …` | a change across a selection failed on one target | fix it and run again, or add `--keep-going` |
 | `No bcome/networks.yml found in … or any parent directory` | you aren't inside a project | `cd` into one, or use `--root` / `BCOME_ROOT` |
 | `bcome/networks.yml: 'prod' has unknown key …` | a typo or unsupported key | fix it; the message lists what is allowed ([networks.yml](03-networks.md)) |

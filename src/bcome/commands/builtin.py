@@ -929,25 +929,87 @@ def _tunnel_prepare(args: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
+MAX_TUNNELS = 20  # opened by one `tunnel` command
+
+
+def _tunnel_targets(node: Node) -> list[tuple[str, Resource]]:
+    """What `tunnel` reaches from one place: a pod or a service itself, else every pod of a workload or an
+    app, each with the path it is reached by below that place."""
+    if isinstance(node, ContainerNode):
+        assert node.parent is not None
+        return [(node.parent.path, node.pod)]
+    if isinstance(node, AppNode):
+        return [(f"{kind.path}/{r.name}", r) for kind in node.children()
+                if isinstance(kind, KindNode) and kind.kind.name == "Pod" for r in kind.resources()]
+    assert isinstance(node, ResourceNode)
+    if node.resource.kind.name in ("Pod", "Service"):
+        return [(node.path, node.resource)]
+    return [(c.path, c.resource) for c in node.children()
+            if isinstance(c, ResourceNode) and c.resource.kind.name == "Pod"]
+
+
+def _cannot_serve(r: Resource) -> str:
+    """Why kubectl couldn't forward to this pod, or "" if it can."""
+    if r.kind.name != "Pod":
+        return ""
+    status = r.status
+    if r.state.get("phase") != "Running" or status.health == Health.BAD:
+        return status.reason or status.text
+    return ""
+
+
 def cmd_tunnel(session: Session, node: Node, args: dict[str, Any]) -> None:
-    """In the shell, a tunnel bcome holds in the background (D40); from the CLI, held until Ctrl-C."""
-    r = _resource_for(node)
-    ports = args["ports"] or _default_port(r)
-    if not _PORTS_RE.match(ports):
+    """Tunnels bcome holds (D40, D44): in the shell in the background, from the CLI until Ctrl-C. A workload,
+    an app or a selection gets one per pod, each on its own local port."""
+    ports = args["ports"]
+    if ports is not None and not _PORTS_RE.match(ports):
         raise UsageError("PORTS must look like 8080 or 9000:8080 (local:remote)")
-    if ":" not in ports:
-        ports = f"{ports}:{ports}"
-    local, remote = ports.split(":")
-    path = node.parent.path if isinstance(node, ContainerNode) and node.parent else node.path
-    tunnel = session.tunnels.open(_backend(node), _namespace(node), _target(r), path, int(remote), int(local))
+    found: list[tuple[Node, str, Resource]] = []
+    skipped: list[str] = []
+    seen: set[tuple[str, str, str]] = set()
+    for target in session.targets or [node]:
+        for path, r in _tunnel_targets(target):
+            key = (_cluster_path(target), r.namespace, _target(r))
+            if key in seen:
+                continue
+            seen.add(key)
+            why = _cannot_serve(r)
+            if why:
+                skipped.append(f"{r.name}: {why}")
+            else:
+                found.append((target, path, r))
+    where = node.path if len(session.targets) <= 1 else "the selection"
+    if not found:
+        raise NotFoundError(f"No pods to tunnel to in {where}", hint="; ".join(skipped) or "Nothing is running there.")
+    if len(found) > MAX_TUNNELS:
+        raise UsageError(f"{where} has {len(found)} pods; tunnel opens {MAX_TUNNELS} at most",
+                         hint="Go to a workload or a pod, or select fewer with workon.")
+    for line in skipped:
+        session.report(render.info(f"Skipped {line}"))
+    given_local, given_remote = (ports.split(":") if ":" in ports else (ports, ports)) if ports else (None, None)
+    opened, last_local = [], None
+    for target, path, r in found:
+        remote = int(given_remote or _default_port(r))
+        local = int(given_local or remote) if last_local is None else session.tunnels.next_free(last_local + 1)
+        last_local = local
+        try:
+            opened.append(session.tunnels.open(_backend(target), _namespace(target), _target(r), path, remote, local))
+        except BcomeError as exc:
+            if len(found) == 1:
+                raise
+            session.report(render.warning(f"No tunnel to {path}: {exc.message}" + (f" ({exc.hint})" if exc.hint else "")))
+    if not opened:
+        raise KubectlError("No tunnel opened", hint="See the warnings above.")
     if session.holds_tunnels:
-        session.out(render.success(f"Tunnel {tunnel.id}: {tunnel.address} → {tunnel.target}:{tunnel.remote}"),
-                    render.info(f"    tunnels lists them · tunnels stop {tunnel.id} stops it"))
+        session.out(*[render.success(f"Tunnel {t.id}: {t.address} → {t.target}:{t.remote}") for t in opened],
+                    render.info(f"    tunnels lists them · tunnels stop {opened[0].id} stops it" if len(opened) == 1
+                                else f"    tunnels lists them · tunnels stop {opened[0].id} stops one · tunnels stop all"))
         return
-    session.out(render.info(f"Forwarding {tunnel.address} → {tunnel.target}:{tunnel.remote}   Ctrl-C to stop"))
-    down = session.tunnels.hold([tunnel])
+    session.out(*[render.info(f"Forwarding {t.address} → {t.target}:{t.remote}") for t in opened],
+                render.info("    Ctrl-C to stop"))
+    down = session.tunnels.hold(opened)
     if down:
-        raise KubectlError(down, hint=tunnel.detail or "kubectl port-forward exited")
+        raise KubectlError(down, hint=next((t.detail for t in opened if t.detail), "kubectl port-forward exited"))
 
 
 def cmd_tunnels(session: Session, node: Node, args: dict[str, Any]) -> None:
@@ -1217,8 +1279,9 @@ def build_table() -> CommandTable:
         ), applies=shellable, where="a pod, container or workload"),
         Command("tunnel", "Port-forward to localhost", "Interact", cmd_tunnel, (
             PATH, Param("ports", "LOCAL:REMOTE or PORT", positional=True, optional=True),
-        ), applies=either(is_container, kinds("Pod", "Service", "Deployment", "StatefulSet")),
-            prepare=_tunnel_prepare, where="a pod, container, service, deployment or statefulset", many="one"),
+        ), applies=either(is_container, kinds("Pod", "Service", "Deployment", "StatefulSet", "DaemonSet"),
+                          lambda n: isinstance(n, AppNode)),
+            prepare=_tunnel_prepare, where="a pod, container, service, workload or app", many="together"),
         Command("tunnels", "List the tunnels bcome holds, or stop or restart them", "Interact", cmd_tunnels, (
             Param("action", "stop or restart", positional=True, optional=True, choices=("stop", "restart")),
             Param("which", "A tunnel's number, or all (with stop)", positional=True, optional=True),

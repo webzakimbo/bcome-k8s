@@ -16,6 +16,7 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 **Changed**
 
+- `tunnel` on a workload, an app or a `workon` selection opens one tunnel per pod, on local ports counting up from the first (`9000`, `9001`, …). Pods that can't serve are skipped and named. A deployment used to get one tunnel to whichever pod kubectl picked.
 - In the bcome shell, `tunnel` runs in the background: bcome holds it until you stop it or leave, so you can open several and keep working. The toolbar shows how many are held and how many are down. From your own shell, `bcome PATH tunnel` stays in the foreground until Ctrl-C, and now exits with status 1 if the tunnel goes down.
 - A deployment whose rollout is stuck past its progress deadline is no longer shown as healthy: it reads `3/3 stalled`, yellow while the old replicas still serve and red when none are ready. A deployment that can't create pods (`ReplicaFailure`) is red.
 
