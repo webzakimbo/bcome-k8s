@@ -226,3 +226,41 @@ Decided by the user on 3 December 2026, from the research in `reports/bcome full
 - **The in-process cluster client (phase 3) comes after.** Until then refreshes cost a token call per cluster and run every few seconds in worker threads, never blocking the screen.
 - **It shares the MCP plan's first step** (D36): nodes, objects and findings as data, with stalled rollouts fixed, comes before the interface is built.
 - **Colours come only from `PALETTE`** (D37): the Textual theme is built in `ui/theme.py`, its derived shades overridden, and a test checks that every colour the interface resolves is in the palette.
+
+## D39. `bcome ui` is built on the node page; panes open beside what's below
+
+Decided by the user on 4 December 2026, after trying the first mock-up. Not yet built. The first mock-up showed a list and the selected row's details side by side, acted on the highlighted row, and jumped sideways through related items. It blurred "where am I", which is what makes the shell easy to use. Replaces the layout in the report's first version.
+
+- **One place, as in the shell.** The screen is the node you are at: its status and facts at the top, what's below it in the middle, and a bar of the commands that apply at this node (each `Command`'s `applies`, as `help` shows). The highlight only highlights; `enter` goes in, `esc` closes a pane or goes up (the cursor lands where you came from), `-` returns to the previous place (`cd -`). Commands act on where you are, never on the highlighted row.
+- **Jumps are explicit:** only `Ctrl-P` and `:go` move you elsewhere, and both say "go to". Relations are a resource's children, so they are reached by going in.
+- **Panes open beside BELOW.** A full-height pane takes the main area while BELOW shrinks to a narrow column of names and status, so you can keep descending; the pane's scope follows you. `esc` closes it.
+- **kubectl and Helm are panes** (`k`, `h`), replacing the full-screen tool shells inside `ui`. A scope line always shows context, namespace and whether changes ask first. Each command is a block (line, output, status, time) that can be folded, copied or run again. Completion, history, pipes and `\` for bcome commands work as in the tool shells (D21, D24); protected changes ask for the name (D22). Names in `get` output link to their nodes. `\cd` and navigation move the scope both ways, and a change of scope is always shown. One session per cluster and tool, kept until bcome exits.
+- **Plugins declare their surface** with `@command(..., ui=...)`: the default puts output in the command log, `"panel"` gives a full-height pane fed by `ctx.table`/`ctx.show`, and `"terminal"` opens an interactive program (see D41). No plugin writes Textual code.
+
+## D40. Tunnels are held by bcome, and a running list controls them
+
+Decided by the user on 4 December 2026. Not yet built. Today `tunnel` holds the terminal until Ctrl-C, one at a time, and `ctx.port_forward` lasts only while its command runs. Users need several tunnels at once (a CLI on one target while debugging another) and a clean way to control them from inside bcome.
+
+- **A registry in the bcome process.** `tunnel` starts `kubectl port-forward` in the background (`Backend.spawn`) and records it: target path, local and remote ports, who holds it (the user or a plugin), status (connecting, up, reconnecting, failed, pod gone) and start time. Tunnels survive moving between `ui` and the shell, and never outlive the process; quitting says how many it closes.
+- **Several at once, one local port each,** to any mix of targets. `tunnel` on an app, a workload or a selection opens one per pod.
+- **Kept alive:** a tunnel to a service or workload is restarted when its pod goes; a tunnel to a pod that has gone says so and offers a sibling.
+- **Controlled inside bcome:** `tunnels`, `tunnel stop ID|all` and `tunnel restart ID` in the shell; in `ui` a `⇄ N` indicator opens the running list, with open, copy, go to, restart and stop per tunnel, and nodes show their tunnels. The running list also holds the other long-lived things bcome does for the user: log follows, plugin processes and, later, agent sessions. The command log is what was done; the running list is what is still going.
+- **One-shot CLI use stays in the foreground:** `bcome PATH tunnel` from the user's own shell behaves as today.
+- **Extension points:** plugin tunnels join the registry ("held by rds"); fixed local ports per target can be set in `bcome-eks.yml`.
+
+## D41. Interactive programs open in a terminal split beside `ui`
+
+Decided by the user on 4 December 2026. Not yet built. `exec -it`, `kubectl edit` and a plugin's `psql` need a real terminal, while the user keeps debugging in `ui`, so taking the whole terminal (stepping aside) is not enough, and an embedded terminal emulator is costly and easy to get half right.
+
+- **On iTerm2, bcome splits the window** (through `osascript` or iTerm2's Python API) and runs the program in the new pane: full fidelity, with `ui` still usable beside it. Tunnels it relies on stay in the running list.
+- **How a terminal is opened is a setting** in `bcome-eks.yml` (a command template), so other terminals and tmux can be supported by configuration. Without one, bcome steps aside and comes back.
+- bcome can't watch a program in another pane: the running list shows the tunnels a program uses, not the program; the command log records what was opened where.
+
+## D42. An inline AI chat in `ui`, over ACP, with `bcome mcp` as its tools
+
+Decided by the user on 4 December 2026. Not yet built. Un-parks the MCP plan (D36), which becomes a dependency.
+
+- **A side panel that follows you:** full height on the right, toggled with one key, open while you navigate. Each prompt carries where you are (path, status, problems, what's below). Paths in answers are "go to" links, never moves.
+- **Agent Client Protocol** through the `agent-client-protocol` Python SDK (asyncio, pydantic only), in the `ui` extra. The agent is launched as a subprocess from a profile (name, argv, environment) set in `bcome-eks.yml`: Claude through its ACP adapter, Kiro, Gemini or another; credentials stay with the agent.
+- **bcome's tools are `bcome mcp`,** passed as a stdio MCP server in `session/new`, so the read-only limits of D36 (listed environments, sensitive data off, no kubectl passthrough) apply to the chat too. bcome declines ACP's file and terminal methods and restricts the agent's own tools in a dedicated workspace, as the user's acp-chat-drop-in does.
+- **Shown as it happens:** streamed answers, a foldable trace of tool calls, and permission requests as cards with the agent's own options. Stop cancels the turn. Agent text is untrusted and rendered as `Text`.

@@ -24,7 +24,57 @@ bcome can have a full-screen, mouse-driven, live interface for iTerm2 that appli
   - [python_tui_frameworks.md](../research_notes/bcome%20full-screen%20interface/python_tui_frameworks.md)
   - [ux_principles_and_exemplars.md](../research_notes/bcome%20full-screen%20interface/ux_principles_and_exemplars.md)
   - [mddog.md](../research_notes/bcome%20full-screen%20interface/mddog.md)
-- Nothing here has run in a real iTerm2 session yet.
+  - [acp_chat.md](../research_notes/bcome%20full-screen%20interface/acp_chat.md)
+- Two mock-ups were built in Textual over invented data (untracked, in `experiments/`). The user ran the first in iTerm2; the rest has run headless only.
+
+## Revised after the mock-ups (4 December)
+
+The user tried the first mock-up. It worked, but its layout got in the way of navigation: it showed a list and the highlighted row's details at once, acted on the highlighted row, and jumped sideways through related items, so "where am I" was unclear. The design below replaces the layout in "What it looked like at first", and adds what came up while building the second mock-up. Decisions D39 to D42.
+
+### The node page (D39)
+
+```text
+ / demo-dev › shop › checkout                                   ⇄ 2   ● live · 3s
+ ┌──────────────────────────────────────────────────────────────────────────────┐
+ │ checkout   app   ✓ healthy                                                    │
+ │ images  checkout:1.43     pods  3            ✓ nothing wrong below            │
+ └──────────────────────────────────────────────────────────────────────────────┘
+  BELOW · 4 RESOURCES
+ ▌deploy/checkout ›    ✓ 3/3 ready     checkout:1.43
+  svc/checkout ›       · ClusterIP     8080/TCP
+  ing/checkout ›       · alb           checkout.demo-dev.example.test
+  hpa/checkout ›       ✓ 3 replicas    cpu 41% / 70%
+
+  AT CHECKOUT   l logs   e events   f tunnel   k kubectl   h helm
+  enter go in   esc up   : command   ^p go to   ^a ask   ? keys   q quit
+```
+
+- **You are at one node,** as in the shell: its status and facts at the top, what's below it in the middle, the commands that apply here in the bar. Commands act on where you are.
+- **The highlight only highlights.** `enter` goes in; `esc` closes a pane or goes up, landing on where you came from; `-` is `cd -`. `Ctrl-P` and `:go` are the only jumps, and say so.
+
+### Panes beside BELOW (D39)
+
+A pane takes the main area; BELOW narrows to a column of names and status, so you can keep descending while the pane's scope follows you.
+
+- **kubectl and Helm** (`k`, `h`): a scope line (context, namespace, whether changes ask first) that flashes when the scope moves; each command a block with fold, copy and run again; completion, history, pipes and `\` for bcome commands; typed confirmation on protected environments; names in output link to nodes; one session per cluster.
+- **Plugins** declare their surface: output in the command log (default), `ui="panel"` for a full-height pane fed by `ctx.table`/`ctx.show`, or `ui="terminal"` for an interactive program.
+- **The running list** (D40) uses the same slot.
+
+### Tunnels and the running list (D40)
+
+`tunnel` runs in the background and is held by bcome, several at once with one local port each, kept alive across rollouts. A `⇄ N` indicator opens the running list: each tunnel with its address, target, status and age, and open, copy, go to, restart and stop; log follows and plugin processes appear there too. The shell gets `tunnels`, `tunnel stop` and `tunnel restart`.
+
+### Interactive programs in a split (D41)
+
+`exec -it`, `kubectl edit` and a plugin's `psql` open in a new iTerm2 split beside `ui`, so you can keep debugging while a CLI runs. How a terminal is opened is a setting; without one, bcome steps aside and comes back.
+
+### An inline AI chat (D42)
+
+A side panel on the right, open while you navigate, talking to an agent over ACP. Every prompt carries where you are; paths in answers are "go to" links. The agent's view of the estate is `bcome mcp` (D36), so its limits are bcome's: read-only, listed environments, sensitive data off. The agent's own file and terminal tools are declined or restricted. Sources: [acp_chat.md](../research_notes/bcome%20full-screen%20interface/acp_chat.md).
+
+### What changes in the order of work
+
+The MCP data layer is still step 1. `bcome mcp` (MCP plan step 4) now comes before the chat, which needs it. Tunnels held by bcome (D40) are useful in the shell on their own and can come early.
 
 ## The brief
 
@@ -34,7 +84,7 @@ From the user, 3 December 2026:
 - **Aim:** aesthetically beautiful while remaining usable, applying non-console UX heuristics and UI design principles to the console.
 - **Scope:** bcome runs locally and calls only `kubectl` and `aws`; there is no SSH to design for.
 
-## What it looks like
+## What it looked like at first (replaced by D39)
 
 One screen, three regions that never move. An example in a namespace, with neutral names:
 
@@ -62,6 +112,8 @@ One screen, three regions that never move. An example in a namespace, with neutr
 The drawing above uses a rule line for the main split only. In the real thing, surfaces do the grouping: `base03` for the page, `base02` for the focused pane and overlays.
 
 ## Interaction
+
+Written before the mock-ups. Jump labels, acting on the highlighted row and the list-and-details layout are replaced by the node page (D39); the rest still holds.
 
 This is the user's first priority, and where most of the design work is.
 
