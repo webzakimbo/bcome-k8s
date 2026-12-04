@@ -1,6 +1,6 @@
 # Working on this repository
 
-The project rules, including the definition of done, are in `.kiro/steering/project.md`. Read it, then `docs/status.md` and `docs/decisions.md`, before starting work. They bind every contributor, human or agent.
+The project rules, including the definition of done, are in `.kiro/steering/project.md`. Read it, then `docs/status.md`, `docs/plan.md` and `docs/decisions.md`, before starting work. They bind every contributor, human or agent.
 
 @.kiro/steering/project.md
 

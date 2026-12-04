@@ -1,0 +1,118 @@
+# Plan
+
+Last updated: 4 December 2026. The one list of work: what's done, what's next, what's waiting. [status.md](status.md) says where things stand; [decisions.md](decisions.md) says why. Update this file when a task starts (`[~]`), finishes (`[x]`) or changes, in the same change as the work.
+
+Marks: `[x]` done, `[~]` in progress, `[ ]` to do. Each milestone says which decisions it carries out; each task is done only when the definition of done in `.kiro/steering/project.md` holds (tests first, help and completion, guide, framework docs).
+
+## Where we're headed
+
+bcome gains three surfaces on one foundation:
+
+1. **A data layer** that returns nodes, objects and health findings (with reasons and since-times) as data, which every surface draws from.
+2. **`bcome mcp`** (D36): read-only tools for AI agents, shaped around "something specific" (`find`, `get`, `query`) and "what's wrong" (`status`, `explain`).
+3. **`bcome ui`** (D38–D42): a full-screen, mouse-driven, live interface on Textual for iTerm2: the node page, kubectl and Helm panes, tunnels held by bcome with a running list, programs in a split, and an inline AI chat over ACP that uses `bcome mcp` as its tools.
+
+Order: data layer, then tunnels in the shell (useful on their own), then the MCP tools and server, then `ui`, then the chat. The order is a proposal, to confirm with the user when starting each milestone.
+
+## M0. Research and decisions (done, 3–4 December 2026)
+
+- [x] SRE workflow research: four gaps worth closing. `reports/Bcome SRE workflow gaps.md`
+- [x] MCP server research and decision D36. `reports/bcome MCP server.md`, branch `research/mcp`
+- [x] Solarized base tones in `PALETTE` (D37). Branch `palette-base-tones`
+- [x] Full-screen interface research (iTerm2, Python frameworks, UX principles, mddog, ACP) and decisions D38–D42. `reports/bcome full-screen interface.md`, branch `research/full-screen-interface`
+- [x] Three mock-ups of `ui` in Textual over invented data: list and details (rejected: it blurred "where am I"), the node page, then the kubectl pane, tunnels, splits and chat. Local only: see "Not in the repository" in status.md
+- [ ] Merge the three stacked branches into `main` (needs the user's go-ahead; nothing is pushed)
+
+## M1. The data layer (next)
+
+Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `ui`.
+
+- [ ] **Findings as data.** Beside `Status(text, health)` in `k8s/model.py`, a finding: path, severity (warn, bad), reason code (CrashLoopBackOff, ImagePullBackOff, a failed job, a pending pod, a rollout not progressing, repeated warning events), and since-time where known. Existing renderers keep working
+- [ ] **Stalled rollouts read as unhealthy.** Deployment status uses the `Progressing` condition (`ProgressDeadlineExceeded`), not only ready against desired. The open bug from the 3 December research
+- [ ] **Data beside drawing for the built-ins `ui` and MCP need:** listings, `describe`, `env`, `events`. Each command's handler calls a data function, then renders it
+- [ ] **`-o json` on those commands**, from the same data (the UX review item)
+- [ ] Docs: architecture (the data layer), decisions (how findings are shaped), development (how to add a reason), status
+
+## M2. Tunnels held by bcome, in the shell (D40)
+
+- [ ] A tunnel registry in the bcome process: target path, local and remote ports, held by (user or plugin), status (connecting, up, reconnecting, failed, pod gone), start time; `kubectl port-forward` through `Backend.spawn`
+- [ ] `tunnel` in the shell runs in the background; on an app, a workload or a `workon` selection, one tunnel per pod, each on its own local port
+- [ ] Kept alive: restart a tunnel to a service or workload when its pod goes; mark a pod tunnel "pod gone" and offer a sibling
+- [ ] `tunnels`, `tunnel stop ID|all`, `tunnel restart ID`; quitting says how many tunnels it closes
+- [ ] One-shot `bcome PATH tunnel` from the user's shell stays in the foreground, as today
+- [ ] `ctx.port_forward` tunnels join the registry ("held by PLUGIN"); fixed local ports per target in `bcome-eks.yml`
+- [ ] `FakeBackend` support and `bcome.testing` for projects; help, completion, guide page, docs
+
+## M3. `status` and `explain` in the CLI, and `@check` (D36, MCP report step 2)
+
+- [ ] `status PATH`: findings rolled up the tree, only what isn't OK, ranked, each with the path to look at next
+- [ ] `explain PATH`: status and conditions, recent events, rollout state, related objects, last log lines of failing containers
+- [ ] `@check` for plugins: selector-scoped, gets a `Ctx`, returns findings; failures reported and skipped; testable with `bcome.testing`
+- [ ] Where thresholds live (restarts, pending age, which event reasons): built-in defaults plus a `status:` key in `bcome-eks.yml`. An open question in the MCP report; decide when starting
+
+## M4. `find`, `get` and `query` in the CLI (D36, step 3)
+
+- [ ] `find TEXT`: names to paths, with kind and status, across environments (from `search.py`, without the jump)
+- [ ] `get PATH [FIELDS]`: one object as data, optionally JSONPath fields
+- [ ] `query PATTERN FIELDS`: one row per match across paths, from `workon` patterns and JSONPath; unreadable branches reported per branch
+
+## M5. `bcome mcp` (D36, step 4)
+
+- [ ] The optional extra `bcome-eks[mcp]` on the official SDK's low-level server; `bcome mcp` without it stops with an install hint
+- [ ] Serves the five tools as structured content; plugin commands that opt in (`mcp=True`, read-only only)
+- [ ] `mcp:` in `bcome-eks.yml`: `environments` (none served when absent; the command line may only narrow), `sensitive` (log lines, env values, Secret values; off by default)
+- [ ] No `k`/`helm` passthrough; `ask` raises a usage error, `attach` is refused; a fresh `Session` per call, worker threads, cancellation kills kubectl
+- [ ] `help mcp`, a guide page, tests with `FakeBackend` and the SDK's in-memory client
+- [ ] Tried on dev with Claude Code through `.mcp.json` (the user's go-ahead first)
+
+## M6. A spike of `ui` in a real iTerm2 (D38)
+
+- [ ] The optional extra `bcome-eks[ui]` with Textual pinned exactly; `ui` without it stops with an install hint
+- [ ] `ui` takes turns with the prompt_toolkit shell in one process and returns to the place reached; check it in a real iTerm2, not only headless
+- [ ] A Textual theme built in `ui/theme.py` from `PALETTE` (D37), Textual's derived shades overridden, and a test that every colour the interface resolves is in the palette
+- [ ] Light and dark followed through iTerm2's theme reports (DSR 996, DECSET 2031), OSC 11 as a fallback
+- [ ] One node page over the real tree; record the outcome as a decision
+
+## M7. `ui`: the node page and panes (D39)
+
+- [ ] The node page: header (status, facts, problems below, sparkline), BELOW, the commands-here bar from each `Command`'s `applies`, the key bar; `enter`, `esc`, `-`, the breadcrumb; live refresh with age and staleness
+- [ ] The behaviour contract: one table of keys and mouse actions that drives `?`, the key bars and a Pilot test per row
+- [ ] Panes beside a narrowed BELOW; the kubectl and Helm pane reusing `toolshell.py` (completion, pipes, `\`, changes confirmed), blocks, linked output, scope following both ways, one session per cluster
+- [ ] The `:` command line through `Session.run_line`, the command log, `Ctrl-P` "go to"
+- [ ] Logs in a pane (multi-pod streams, pause and "↓ N new")
+- [ ] Plugin surfaces: `@command(..., ui=)` with the default, `"panel"` and `"terminal"`
+- [ ] `bcome.testing` opens `ui` over a project with `FakeBackend`; guide page; `help ui`
+
+## M8. `ui`: the running list and splits (D40, D41)
+
+- [ ] The `⇄ N` indicator and the running list over the M2 registry, with log follows and plugin processes
+- [ ] The terminal opener: a command template setting in `bcome-eks.yml`; on iTerm2 a split through `osascript` or iTerm2's Python API; stepping aside otherwise
+- [ ] `exec -it`, `kubectl edit` and plugin `ui="terminal"` open through it
+
+## M9. The AI chat (D42)
+
+- [ ] Agent profiles (name, argv, environment) in `bcome-eks.yml`, with prerequisite checks
+- [ ] An ACP client on `agent-client-protocol` (asyncio), launched per chat; `bcome mcp` passed as a stdio MCP server in `session/new`; file and terminal methods declined; the agent's own tools restricted in a dedicated workspace
+- [ ] The side panel: context of where you are with each prompt, streamed answers, a foldable tool-call trace, permission cards with the agent's options, stop cancels, paths as "go to" links, agent text rendered as `Text`
+- [ ] Tried on dev with one agent (the user's go-ahead first)
+
+## Later
+
+- [ ] Phase 3: read the cluster with an in-process client (token via boto3/STS), removing the ~0.5–1 s token delay per call; `bcome ctx` to hand bcome's context to other tools (after `ui`, D38)
+- [ ] An embedded terminal in a pane, if splits feel wrong in use (D41)
+- [ ] Pixel charts in their own extra (iTerm2 static images only)
+- [ ] `status`: what changed recently near a problem; custom resources through `status.conditions`
+- [ ] Writes through MCP on unprotected environments
+- [ ] MCP prompts from a project's `bcome/` (procedures such as "triage an app")
+
+## Backlog (not scheduled)
+
+- [ ] **Plugin capability check.** When a project plugin needs a newer bcome, users see `Internal error: AttributeError: 'Ctx' object has no attribute 'cluster'`. Let plugins declare what they need (e.g. `bcome.plugins.require("cluster", "aws")`, or a `bcome.__version__` check) and fail at load time with "needs a newer bcome, reinstall". Bump the version. Small, and was the usual first pick
+- [ ] **First run on dev** of everything since 2 December, in this order: the kubectl shell (`get`, a pipe, `edit`, `exec -it`, Ctrl-C during `logs -f`, an expired SSO session, Tab completion of names in a large namespace); `logs` on an app and a namespace (does kubectl's `--prefix` look like `[pod/NAME/CONTAINER] `; how 20 concurrent `aws eks get-token` calls behave); `helm list` through bcome's kubeconfig; the spinner against real latency; `workon` across two clusters and confirmation order on a protected environment; timing `tree /` on a large estate
+- [ ] **`logs` on a workload shows one pod:** `logs deploy/x` is `kubectl logs deployment/x`, while `logs` on the app shows every pod (D25). Decide whether workloads should show every pod
+- [ ] **`events --name`:** events for something that no longer exists (a deleted debug pod)
+- [ ] **From the UX review:** `events -w` means warnings where kubectl's `-w` means watch; global options only work before the path (`bcome dev ls --debug` fails); keys are pure white, which vanishes on a light terminal (the base tones, D37, can fix this); no completion script for the user's own shell; kubectl failures on the terminal get no hint (an expired session during `logs` shows kubectl's raw error)
+- [ ] **From the SRE workflow research:** working across environments (compare, verify a version everywhere, ordered changes; plugins can't attach above a cluster); from a Kubernetes object to the AWS resource behind it; status, relations and navigation for custom and cluster-scoped kinds; a record, a preview, hooks and composition around commands. `query` (M4) and `status` (M3) close part of the first and third
+- [ ] **Not yet decided:** `pathways` as a built-in, GKE clusters, Helm chart and repository orchestration from metadata
+- [ ] **In the main user's project, not here:** its RDS plugin's pgpass line names one database, so `\c other_db` fails; `*` as the database field fixes it
+- [ ] **For the user, not the agent:** ask GitHub Support to purge cached views and unreachable commits of the rewritten history for `webzakimbo/bcome-k8s`

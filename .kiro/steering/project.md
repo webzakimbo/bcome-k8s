@@ -1,8 +1,10 @@
 # bcome: project rules
 
-Before starting work, read `docs/status.md` (where things stand, what's next) and `docs/decisions.md` (why things are as they are). Update `docs/status.md` when work starts, finishes or changes direction, and add a decision to `docs/decisions.md` when you make one.
+Before starting work, read `docs/status.md` (where things stand), `docs/plan.md` (the task list: done, next, waiting) and `docs/decisions.md` (why things are as they are). Update `docs/status.md` when work starts, finishes or changes direction, tick or add tasks in `docs/plan.md` in the same change as the work, and add a decision to `docs/decisions.md` when you make one.
 
 #[[file:docs/status.md]]
+
+#[[file:docs/plan.md]]
 
 ## Definition of done
 
@@ -10,7 +12,7 @@ A change is done only when all three of these hold, alongside the testing rules 
 
 1. **General and extensible.** It works for every user of bcome, not for one project, cluster or team. Behaviour that varies between teams is reached through an extension point (plugins, `Selector`, settings in `bcome-eks.yml`, views), never hard-coded. When adding a capability, ask how a project would extend or override it, and provide that path.
 2. **Documented for the user where they will look.** Anything a user can run appears in the CLI itself, at the right place: listed by `help` where it applies, explained by `help COMMAND` / `COMMAND --help` (with `where:`), offered by completion. Techniques and patterns that are not a single command (writing a plugin, protecting a command, structuring views) go in the user guide (`src/bcome/guide/`). Most features need both.
-3. **Framework documentation kept current.** In the same change: `docs/architecture.md` (how it works), `docs/decisions.md` (why, as a new entry), `docs/development.md` (how to change it), `docs/status.md` (where things stand), and the plugin reference in `src/bcome/guide/08-plugins.md` for any public API. `tests/test_guide.py` enforces what it can; the rest is checked by hand before calling the work done.
+3. **Framework documentation kept current.** In the same change: `docs/architecture.md` (how it works), `docs/decisions.md` (why, as a new entry), `docs/development.md` (how to change it), `docs/status.md` (where things stand), `docs/plan.md` (the task, ticked), and the plugin reference in `src/bcome/guide/08-plugins.md` for any public API. `tests/test_guide.py` enforces what it can; the rest is checked by hand before calling the work done.
 
 ## Rules
 

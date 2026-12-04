@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 3 December 2026. Update this file whenever a piece of work starts, finishes or changes direction. It is the first thing to read when resuming.
+Last updated: 4 December 2026. Update this file whenever a piece of work starts, finishes or changes direction. It is the first thing to read when resuming. The task list (done, next, waiting) is [plan.md](plan.md).
 
 ## Where things stand
 
@@ -8,6 +8,12 @@ Last updated: 3 December 2026. Update this file whenever a piece of work starts,
 - **Tests:** 794 pass, coverage 96.2% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
+- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on three local branches, stacked, none pushed or merged:
+  1. `research/mcp` (off `main`): the MCP research and D36.
+  2. `palette-base-tones` (off 1): Solarized's base tones in `PALETTE` (D37), with its test. The only code change.
+  3. `research/full-screen-interface` (off 2): the full-screen interface research, D38–D42, and [plan.md](plan.md).
+
+  Work from branch 3, which contains the other two. Merging it into `main` needs the user's go-ahead.
 
 ### Done
 
@@ -21,6 +27,7 @@ Last updated: 3 December 2026. Update this file whenever a piece of work starts,
 | Shells, logs and polish (2 December) | `helm` and the Helm shell (D24); `logs` on a namespace, app or pod list, every pod at once (D25); `decode` for Secrets; errors and warnings on stderr (D23); `--help` / `-h` on every command (D28); a spinner while waiting (D27); the cache dropped after a change (D26); completion of option values, with descriptions in the menu; history files private; a `klass` key in `k8_hierarchy.yml` is accepted and ignored. `FakeBackend` gained `piped_calls`, `helm_calls`, `stream_calls` and `stream_lines`
 | workon (3 December) | `workon` selects path patterns, across namespaces and environments; commands given no path act on them as each declares (`many`, `per`), plugins included; `cd` stays inside the selection (D31). Also covers running one command in several containers (`exec` on a selection). Not yet run on a real cluster: worth checking `logs` across two clusters at once, and confirmation order on a real protected environment |
 | Views as paths (3 December) | `view/NAME/...` in every namespace: items you can `cd` to, select and run commands on; the `view` command is gone. `tree` draws one hierarchy per namespace (`default_view`, else workloads) and recurses from `/` and clusters, loading in parallel (D34). Not yet run on a real cluster: worth timing `tree /` on a large estate |
+| Research and decisions (3–4 December) | SRE workflow gaps; an MCP server, decided not built (D36); the palette's base tones (D37); a full-screen interface `ui`, decided not built (D38–D42), after three mock-ups. Reports in `reports/`, sources in `research_notes/`, the order of work in [plan.md](plan.md) |
 | Own terms (3 December, v0.3.1) | Code, tests and docs no longer name the tools bcome descends from; compatibility (`bcome-eks.yml`, `klass`, `orchestration/` ignored) is described by what it does, and file and package names are unchanged (D35). History and tags rewritten to match |
 
 ### Verified against a real cluster (dev)
@@ -36,24 +43,21 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-| Item | Notes |
-|---|---|
-| Plugin capability check | When a project plugin needs a newer bcome, users see `Internal error: AttributeError: 'Ctx' object has no attribute 'cluster'`. Better: a supported way for plugins to declare what they need (e.g. `bcome.plugins.require("cluster", "aws")`, or a `bcome.__version__` check) and fail at load time with "needs a newer bcome, reinstall". Bump the version when doing this |
-| pgpass for any database | The main user's RDS plugin writes a pgpass line for one database, so `\c other_db` fails. Using `*` as the database field fixes it; the token works for any database on the cluster. A change in that project, not in the tool |
-| `events --name` | Show events for something that no longer exists (e.g. a deleted debug pod) |
-| First run on dev | Everything in the last two "Done" rows is unproven on a real cluster. Worth trying, in this order: the kubectl shell (`get`, a pipe, `edit`, `exec -it`, Ctrl-C during `logs -f`, an expired SSO session, Tab completion of names in a large namespace); `logs` on an app and on a namespace (does kubectl's `--prefix` look like `[pod/NAME/CONTAINER] `, which the container label relies on; how 20 concurrent `aws eks get-token` calls behave); `helm list` through bcome's kubeconfig; the spinner against real latency |
-| `logs` on a workload shows one pod | `logs deploy/x` is still `kubectl logs deployment/x`, which picks one pod, while `logs` on the app shows them all (D25). Decide whether workloads should show every pod too |
-| Not yet decided | `pathways` as a built-in, context export (already planned as `bcome ctx`), GKE clusters, Helm chart and repository orchestration from metadata |
-| From the UX review | Not done: `-o json` beyond `ls` (`events`, `env`, `view`); `events -w` means warnings where kubectl's `-w` means watch; global options only work before the path (`bcome dev ls --debug` fails); keys are pure white, which would vanish on a light terminal; no completion script for the user's own shell; kubectl failures on the terminal get no hint (an expired session during `logs` shows kubectl's raw error) |
-| A stalled rollout reads as healthy | Deployment status compares ready with desired replicas and ignores rollout conditions (`k8s/model.py`), so a rollout stuck with the old replicas still serving shows green. Found by the 3 December research |
-| From the SRE workflow research (3 December) | Four gaps that fit the tool's premise and that kubectl, k9s and stern don't already close: working across environments (compare, verify a version everywhere, ordered changes; plugins can't attach above a cluster); getting from a Kubernetes object to the AWS resource behind it; status, relations and navigation for custom and cluster-scoped kinds, which plugins can't add; and a record, a preview, hooks and composition around commands. The report and its notes are in `reports/` and `research_notes/`. Not yet decided what to build |
-| MCP server (decided, not built; branch `research/mcp`) | Decided in D36: `bcome mcp` over stdio as an optional extra, shaped around two questions rather than the command table: `find`, `get`, `query` (something specific) and `status`, `explain` (what is wrong), also as CLI commands; `@check` lets plugins add findings, and plugin commands opt in with `mcp=True`. Read-only, environments allow-listed under `mcp:` in `bcome-eks.yml`, sensitive data behind its own switch, no `k`/`helm` passthrough. Research in `reports/bcome MCP server.md`, sources in `research_notes/bcome MCP server/`. Next: step 1 of the report's order, the data layer (findings with reasons, stalled rollouts fixed), then `status`/`explain` in the CLI |
-| Full-screen interface (decided, not built; branch `research/full-screen-interface`) | `ui` (D38) on Textual in `bcome-eks[ui]`. After two mock-ups (untracked, `experiments/ui_mockup/`): the node page with panes beside BELOW, kubectl and Helm as panes, plugin surfaces (D39); tunnels held by bcome with a running list (D40); interactive programs in an iTerm2 split (D41); an inline AI chat over ACP using `bcome mcp` (D42, un-parks D36). Report in `reports/bcome full-screen interface.md`, sources in `research_notes/bcome full-screen interface/`. Now: the mock-up gains the running list and tunnels, splits and a chat panel. Next in code: the data layer shared with MCP (and the stalled-rollout fix), then tunnels in the shell, then a spike of `ui` in a real iTerm2 |
-| GitHub cache of rewritten history | GitHub still serves the commits from before the 3 December rewrites by their IDs. Ask GitHub Support to purge cached views and unreachable commits for `webzakimbo/bcome-k8s`. Done by the user, not the agent |
-| Phase 3 | Read the cluster with an in-process client (token via boto3/STS), removing the ~0.5–1 s token delay per call. Add `bcome ctx` to hand bcome's context to other tools. Comes after the full-screen interface (D38). Optional: cross-environment comparisons |
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: nothing in progress. Next: M1, the data layer shared by `bcome mcp` and `ui`, starting with stalled rollouts reading as unhealthy.
+
+## Not in the repository
+
+**The `ui` mock-ups** are local to the user's machine, in `experiments/ui_mockup/`, which `.git/info/exclude` keeps out of git. A fresh clone does not have them; the report and D39–D42 describe what they showed.
+
+- `bcome_ui_mockup.py`: one Textual app over an invented estate (`demo-dev`, `demo-staging`, `demo-prod` protected; namespaces `shop`, `search`, `ops`). It never runs kubectl or aws, and takes colours from bcome's `PALETTE`. It shows the node page, live refresh, the kubectl and Helm pane, tunnels and the running list, programs opened in an iTerm2 split (which only print what would run), a mock `rds` plugin, and the chat panel with canned answers.
+- Run: `cd experiments/ui_mockup && .venv/bin/python bcome_ui_mockup.py [PATH]`. `BCOME_UI_TERMINAL=aside` steps aside instead of splitting.
+- Its own virtualenv, not the project's: `python3.12 -m venv experiments/ui_mockup/.venv && experiments/ui_mockup/.venv/bin/pip install textual==8.2.8`. It imports `src/bcome/ui/theme.py` by path.
+- Headless checks: `smoke.py` (node page), `smoke_console.py` (kubectl pane), `smoke_more.py` (tunnels, running list, rds, chat, quitting), each run with the mock-up's `.venv/bin/python`.
+- Screenshots: `app.save_screenshot()` writes SVG; render with `qlmanage -t -s 1400 -o OUT FILE.svg` (Quick Look). `rsvg-convert` drops spaces between styled runs, so its output misleads.
 
 ## Next step when resuming
 
-1. Read [decisions.md](decisions.md) and the open work above, and check `git status` for uncommitted work.
-2. Run `.venv/bin/python -m pytest`. It must pass before you change anything.
-3. Ask the user which open item to take. The usual order was: the plugin capability check (small, prevents confusing errors), then whatever the main user's project needs, then phase 3.
+1. Check out `research/full-screen-interface` (see Branches above) and `git status` for uncommitted work.
+2. Read [plan.md](plan.md) and [decisions.md](decisions.md); for `ui` and MCP, the reports in `reports/`.
+3. Run `.venv/bin/python -m pytest`. It must pass before you change anything.
+4. Confirm with the user the next task in plan.md (M1 unless they say otherwise), mark it `[~]`, and work test first. Tick tasks in plan.md as they finish, in the same commit.
