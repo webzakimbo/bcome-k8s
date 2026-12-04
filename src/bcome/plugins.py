@@ -16,6 +16,7 @@ import sys
 import types
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
@@ -23,12 +24,12 @@ from typing import Any, Callable, Iterator, Sequence
 from rich.console import RenderableType
 from rich.rule import Rule
 
-from bcome.commands.table import MANY_MODES, PER_LEVELS, Command, CommandTable, Param
+from bcome.commands.table import MANY_MODES, PER_LEVELS, Check, Command, CommandTable, Param
 from bcome.config import ClusterConfig
 from bcome.errors import Aborted, ConfigError, KubectlError, NotFoundError, UsageError
 from bcome.http import Response, response_view
 from bcome.http import request as http_request
-from bcome.k8s.model import Resource, resolve_kind
+from bcome.k8s.model import Finding, Health, Resource, Status, parse_time, resolve_kind
 from bcome.portforward import port_forward
 from bcome.tree import (
     AppNode,
@@ -44,12 +45,13 @@ from bcome.tree import (
 )
 from bcome.ui import render
 
-__all__ = ["command", "Ctx", "Param", "Selector", "VALUES", "load_plugins", "Response"]
+__all__ = ["check", "command", "Ctx", "Param", "Selector", "VALUES", "load_plugins", "Response"]
 
 PACKAGE = "bcome_plugins"
 VALUES = Param("values", "key=value arguments", positional=True, rest=True, optional=True)
 
 _PENDING: list[Command] = []
+_PENDING_CHECKS: list[Check] = []
 
 
 def _node_kinds(node: Node) -> set[str]:
@@ -151,6 +153,34 @@ def command(
     return decorator
 
 
+def check(
+    name: str,
+    summary: str = "",
+    *,
+    env: str | None = None,
+    namespace: str | None = None,
+    kind: str | tuple[str, ...] | None = None,
+    named: str | None = None,
+    labels: dict[str, str] | None = None,
+) -> Callable[[Callable[[Ctx], Any]], Callable[[Ctx], Any]]:
+    """Add findings to `status` (D46). The function gets a `Ctx` at each place the selector matches, within
+    what `status` looks at, and returns a list of `ctx.finding(...)`. Without `kind` it runs once per
+    namespace; `kind="app"` runs on apps; resource kinds (`"svc"`, `"deploy"`, …) on those resources."""
+    kinds = (kind,) if isinstance(kind, str) else tuple(kind or ("namespace",))
+    visits = frozenset(t.lower() if t.lower() in ("namespace", "app") else
+                       (k.short if (k := resolve_kind(t)) is not None else t.lower()) for t in kinds)
+    selector = Selector(env=env, namespace=namespace, kind=kinds, name=named, labels=labels)
+
+    def decorator(fn: Callable[[Ctx], Any]) -> Callable[[Ctx], Any]:
+        def run(session: Any, node: Node) -> list[Any]:
+            return list(fn(Ctx(session, node, {}, command=f"check {name}")) or [])
+        doc = (fn.__doc__ or "").strip().splitlines()
+        _PENDING_CHECKS.append(Check(name, summary or (doc[0] if doc else ""), run, selector.matches, visits,
+                                     selector.describe()))
+        return fn
+    return decorator
+
+
 def load_plugins(directory: Path, table: CommandTable) -> list[ConfigError]:
     """Import every bcome/plugins/*.py (files starting with _ are helpers). Returns load errors."""
     if not directory.is_dir():
@@ -166,6 +196,7 @@ def load_plugins(directory: Path, table: CommandTable) -> list[ConfigError]:
             continue
         shown = f"{directory.parent.name}/{directory.name}/{path.name}"
         _PENDING.clear()
+        _PENDING_CHECKS.clear()
         try:
             importlib.import_module(f"{PACKAGE}.{path.stem}")
         except Exception as exc:  # a broken plugin must not stop bcome
@@ -176,7 +207,13 @@ def load_plugins(directory: Path, table: CommandTable) -> list[ConfigError]:
                 table.register(cmd)
             except ValueError as exc:
                 errors.append(ConfigError(f"{shown}: {exc}"))
+        for found in list(_PENDING_CHECKS):
+            try:
+                table.register_check(found)
+            except ValueError as exc:
+                errors.append(ConfigError(f"{shown}: {exc}"))
     _PENDING.clear()
+    _PENDING_CHECKS.clear()
     return errors
 
 
@@ -317,6 +354,17 @@ class Ctx:
         if match is None:
             raise NotFoundError(f"No service '{name}' in {ns.segment}")
         return match
+
+    def finding(self, text: str, health: str = "warn", reason: str = "", since: Any = None) -> Finding:
+        """A problem a @check found here, for `status`: `health` is "warn" or "bad", `reason` a short
+        CamelCase code (default: the check's name), `since` a datetime or a Kubernetes timestamp."""
+        if health not in ("warn", "bad"):
+            raise UsageError(f"health must be 'warn' or 'bad', not '{health}'")
+        when = since if isinstance(since, datetime) else parse_time(since)
+        kind = self.node.resource.kind.name if isinstance(self.node, ResourceNode) else \
+            type(self.node).__name__.removesuffix("Node")
+        code = reason or self.command.removeprefix("check ")
+        return Finding(self.node.path, kind, Status(text, Health(health), code, when), source=self.command or "a plugin")
 
     @contextmanager
     def port_forward(self, target: str, remote_port: int, local_port: int | None = None) -> Iterator[int]:

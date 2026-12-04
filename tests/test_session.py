@@ -687,6 +687,13 @@ class TestExplain:
             assert heading in out
         assert "panic: connection refused" in out and "BackOff" in out
 
+    def test_for_people_shows_conditions_and_what_couldnt_be_read(self, h: Harness) -> None:
+        h.backend.namespaces["shop"][0]["status"]["conditions"] = [
+            f.condition("Progressing", "False", "ProgressDeadlineExceeded", since="2026-12-01T11:30:00Z")]
+        out = h.run("explain prod/shop/deploy/checkout")
+        assert "CONDITIONS" in out and "ProgressDeadlineExceeded" in out and "30m" in out
+        assert "Couldn't read: events" in out and "stalled" in out
+
     def test_a_container_explains_its_pod_and_its_own_logs(self, ex: Harness) -> None:
         data = json.loads(ex.run("explain prod/shop/po/checkout-def/app -o json"))
         assert data["path"] == "/prod/shop/po/checkout-def" and data["logs"][0]["container"] == "app"

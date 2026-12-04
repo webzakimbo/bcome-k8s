@@ -301,3 +301,13 @@ Decided on 4 December 2026, building M3 (plan.md) on D36 and D43. The MCP report
 - **Not yet:** repeated warning events across a whole estate cost one more kubectl call per namespace, so `status` doesn't read events; `explain` reads them for the one thing it looks at. Custom resources and what changed recently are later (plan.md).
 - **A new built-in name.** A project plugin already named `status` or `explain` no longer loads, since built-ins can't be shadowed (D11); the changelog says so.
 
+## D46. `@check`: plugins add findings to `status`
+
+Decided on 4 December 2026, completing M3 (plan.md); the extension point the MCP report (D36) called for, so that `status` knows what each team knows.
+
+- **Same selector as `@command`** (`env`, `namespace`, `kind`, `named`, `labels`), so teams already know how to aim it. Without `kind` a check runs once per namespace, which suits estate-wide signals (certificates, quotas); `kind="app"` and resource kinds aim it at the things it is about.
+- **Only within what `status` looks at:** `status prod/store/app/orders` runs that app's checks, not every check in the namespace. A check costs whatever calls it makes, so a narrow question stays cheap.
+- **A check returns findings, it doesn't print.** `ctx.finding(text, health, reason, since)` gives the same shape as bcome's own (D43), with `source: "check NAME"`, so findings from bcome and from plugins rank together, `ignore` applies to both, and agents see one list.
+- **A failing check is reported and skipped,** like a plugin that fails to load: `status` must still answer when one team's check is broken.
+- **Check names are unique in a project,** so `source` says which check spoke. Checks are listed by `status` itself ("checks: …") rather than by a command of their own.
+

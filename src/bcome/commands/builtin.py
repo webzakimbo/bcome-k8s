@@ -14,9 +14,10 @@ from rich.text import Text
 from bcome.commands.table import Command, CommandTable, Param
 from bcome.config import ClusterConfig
 from bcome.errors import Aborted, BcomeError, KubectlError, NotFoundError, UsageError
-from bcome.findings import findings_for
+from bcome.findings import findings_for, rank
 from bcome.k8s.model import (
     Container,
+    Finding,
     Health,
     Resource,
     Status,
@@ -670,17 +671,17 @@ def cmd_decode(session: Session, node: Node, args: dict[str, Any]) -> None:
                     render.key_values([(k, Text(_shown(v))) for k, v in values.items()]))
 
 
-def _status_resources(session: Session, nodes: list[Node]) -> tuple[list[tuple[str, Resource]], set[str],
-                                                                  dict[str, BcomeError]]:
+def _status_resources(session: Session, nodes: list[Node]) -> tuple[list[tuple[str, Resource]],
+                                                                  dict[str, NamespaceNode], dict[str, BcomeError]]:
     """Every object `status` looks at from these places, by its canonical path; the namespaces read; and the
     places that couldn't be read (an environment that can't be reached doesn't stop the rest)."""
     pairs: dict[str, Resource] = {}
-    namespaces: set[str] = set()
+    namespaces: dict[str, NamespaceNode] = {}
     unreadable: dict[str, BcomeError] = {}
 
     def add(r: Resource, ns: NamespaceNode | None) -> None:
         if ns is not None:
-            namespaces.add(ns.path)
+            namespaces.setdefault(ns.path, ns)
             pairs.setdefault(f"{ns.path}/{r.kind.short}/{r.name}", r)
 
     def add_namespace(ns: NamespaceNode) -> None:
@@ -689,7 +690,7 @@ def _status_resources(session: Session, nodes: list[Node]) -> tuple[list[tuple[s
         except BcomeError as exc:
             unreadable[ns.path] = exc
             return
-        namespaces.add(ns.path)
+        namespaces.setdefault(ns.path, ns)
         for _, items in present:
             for r in items:
                 add(r, ns)
@@ -731,13 +732,52 @@ def _status_resources(session: Session, nodes: list[Node]) -> tuple[list[tuple[s
     return list(pairs.items()), namespaces, unreadable
 
 
+def _run_checks(session: Session, scope: list[Node], namespaces: dict[str, NamespaceNode],
+                in_scope: set[str]) -> tuple[list[Finding], list[dict[str, str]]]:
+    """Run plugins' @checks (D46) at the places they apply to within what `status` looked at: a namespace or
+    an app at or below a place asked about, a resource whose canonical path was read. Failures are kept."""
+    found: list[Finding] = []
+    errors: list[dict[str, str]] = []
+
+    def within(path: str) -> bool:
+        return any(s.path == "/" or path == s.path or path.startswith(s.path + "/") for s in scope)
+
+    for ns in namespaces.values():
+        for check in session.table.checks:
+            places: list[Node] = []
+            if "namespace" in check.visits and within(ns.path):
+                places.append(ns)
+            if "app" in check.visits:
+                apps = ns.child("app")
+                places += [a for a in (apps.children() if apps else []) if within(a.path)]
+            for short in sorted(check.visits - {"namespace", "app"}):
+                kind = ns.child(short)
+                places += [r for r in (kind.children() if kind else [])
+                           if isinstance(r, ResourceNode) and f"{ns.path}/{short}/{r.resource.name}" in in_scope]
+            for place in places:
+                if not check.applies(place):
+                    continue
+                try:
+                    results = check.run(session, place)
+                    if not all(isinstance(x, Finding) for x in results):
+                        raise UsageError("a check returns a list of ctx.finding(...)")
+                    found += results
+                except Exception as exc:  # a broken check must not stop status
+                    error = exc.message if isinstance(exc, BcomeError) else f"{type(exc).__name__}: {exc}"
+                    errors.append({"check": check.name, "path": place.path, "error": error})
+    return found, errors
+
+
 def _status_data(session: Session, nodes: list[Node]) -> dict[str, Any]:
     pairs, namespaces, unreadable = _status_resources(session, nodes)
-    found = findings_for(pairs, session.root.project.settings.status, session.now())
+    settings = session.root.project.settings.status
+    found = findings_for(pairs, settings, session.now())
+    extra, check_errors = _run_checks(session, nodes, namespaces, {path for path, _ in pairs})
+    found = rank(found + [x for x in extra if x.status.reason not in settings.ignore])
     return {"path": nodes[0].path if len(nodes) == 1 else [n.path for n in nodes],
             "findings": [x.to_dict() for x in found], "namespaces": len(namespaces),
             "unreadable": [{"path": p, "error": e.message, "hint": e.hint} for p, e in sorted(unreadable.items())],
-            "_found": found}
+            "check_errors": check_errors, "_found": found}
 
 
 def cmd_status(session: Session, node: Node, args: dict[str, Any]) -> None:
@@ -752,8 +792,12 @@ def cmd_status(session: Session, node: Node, args: dict[str, Any]) -> None:
     for item in data["unreadable"]:
         session.report(render.warning(f"Couldn't read {item['path']}: {item['error']}"
                                       + (f" ({item['hint']})" if item["hint"] else "")))
+    for item in data["check_errors"]:
+        session.report(render.warning(f"Check {item['check']} failed at {item['path']}: {item['error']}"))
     count = data["namespaces"]
     namespaces = f"{count} namespace{'s' if count != 1 else ''}"
+    if session.table.checks:
+        namespaces += f" · checks: {', '.join(c.name for c in session.table.checks)}"
     if not found:
         session.out(render.success(f"Nothing wrong in {where} ({namespaces})."))
         return

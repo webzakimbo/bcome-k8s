@@ -122,6 +122,8 @@ Every place has exactly one path. Nodes are built lazily and cached.
 
 - **`explain PATH`** (`_explain_data`, `cmd_explain`) gathers one thing: its status, conditions, `_rollout` for workloads, the containers of its pods (`_log_sources`, so a service, a job or a cronjob's jobs count too), the namespace's events about it and its pods (the last 10), the last 20 log lines of failing containers (bad, or restarted and not ok; `--previous` when restarted), and its related nodes. `logs=False` leaves log lines out, for callers that mustn't see them (agents with sensitive data off, D36). Events or logs that can't be read are listed under `unavailable`, never an error.
 
+- **Plugin checks** (`@check`, D46): `bcome.plugins.check` registers a `Check` (name, selector, what kind of place it visits: `namespace`, `app` or resource short names) in `CommandTable.checks`; `load_plugins` refuses a name used twice. `status` (`_run_checks`) runs each at the places it visits within what was read (a namespace or app at or below a place asked about, a resource whose canonical path was read) where its selector matches, with a `Ctx` whose `command` is `check NAME`. `ctx.finding` builds a `Finding` with `source="check NAME"`. Results join bcome's own findings before `ignore` and `rank`; exceptions and non-findings become `check_errors`, shown as warnings.
+
 ## Tunnels (`tunnels.py`)
 
 `Session.tunnels` is a `Tunnels` registry: the `kubectl port-forward` processes this bcome process holds (D40, D44).

@@ -344,3 +344,88 @@ class TestWhere:
         (registered,) = plugins._PENDING
         plugins._PENDING.clear()
         assert registered.where == "a namespace, in namespace store"
+
+
+CHECKS = """
+from bcome.plugins import check
+
+
+@check("queue-backlog", kind="app", named="checkout")
+def backlog(ctx):
+    \"\"\"The checkout queue's backlog.\"\"\"
+    return [ctx.finding("queue backlog 1500", health="warn", reason="QueueBacklog")]
+
+
+@check("tls-expiry")
+def tls(ctx):
+    if ctx.namespace == "shop" and ctx.env == "prod":
+        return [ctx.finding("certificate expires in 3 days", health="bad", reason="CertificateExpiring")]
+    return []
+
+
+@check("broken", kind="svc")
+def broken(ctx):
+    raise RuntimeError("boom")
+
+
+@check("careless", kind="deploy")
+def careless(ctx):
+    return [ctx.finding("oops", health="fine")]
+"""
+
+
+class TestChecks:
+    """Plugins add findings to `status` with @check: what a team knows that bcome can't (D46)."""
+
+    @pytest.fixture
+    def s(self, project_dir: Path) -> Any:
+        from bcome.testing import PluginSession
+        from tests.fakes import xp_namespace
+        plugin_dir(project_dir, {"checks.py": CHECKS})
+        return PluginSession(project_dir, {"shop": xp_namespace(), "kong": [], "default": []})
+
+    def status(self, s: Any, path: str) -> dict[str, Any]:
+        import json
+        return json.loads(s.run(f"status {path} -o json"))
+
+    def test_checks_join_bcomes_own_findings(self, s: Any) -> None:
+        found = {(x["path"], x["reason"], x["source"]) for x in self.status(s, "prod/shop")["findings"]}
+        assert ("/prod/shop/app/checkout", "QueueBacklog", "check queue-backlog") in found
+        assert ("/prod/shop", "CertificateExpiring", "check tls-expiry") in found
+        assert ("/prod/shop/po/checkout-def", "CrashLoopBackOff", "bcome") in found
+
+    def test_a_failing_check_is_reported_and_skipped(self, s: Any) -> None:
+        data = self.status(s, "prod/shop")
+        errors = {(e["check"], e["path"], e["error"]) for e in data["check_errors"]}
+        assert ("broken", "/prod/shop/svc/checkout", "RuntimeError: boom") in errors
+        assert ("careless", "/prod/shop/deploy/checkout",
+                "health must be 'warn' or 'bad', not 'fine'") in errors
+        out = s.run("status prod/shop")
+        assert "Check broken failed at /prod/shop/svc/checkout: RuntimeError: boom" in out
+        assert "QueueBacklog" in out
+        assert "checks: queue-backlog, tls-expiry, broken, careless" in out
+
+    def test_checks_run_only_within_what_status_looks_at(self, s: Any) -> None:
+        sources = {x["source"] for x in self.status(s, "prod/shop/app/checkout")["findings"]}
+        assert "check queue-backlog" in sources and "check tls-expiry" not in sources
+        assert {x["source"] for x in self.status(s, "prod/kong")["findings"]} == set()
+
+    def test_a_selector_limits_where_a_check_runs(self, s: Any) -> None:
+        found = {x["reason"] for x in self.status(s, "dev/shop")["findings"]}
+        assert "QueueBacklog" in found and "CertificateExpiring" not in found
+
+    def test_the_projects_ignore_applies_to_checks(self, project_dir: Path) -> None:
+        from bcome.testing import PluginSession
+        from tests.fakes import xp_namespace
+        plugin_dir(project_dir, {"checks.py": CHECKS})
+        (project_dir / "bcome" / "bcome-eks.yml").write_text("status:\n  ignore: [QueueBacklog]\n")
+        s = PluginSession(project_dir, {"shop": xp_namespace(), "kong": [], "default": []})
+        assert "QueueBacklog" not in {x["reason"] for x in self.status(s, "prod/shop")["findings"]}
+
+    def test_a_check_name_can_only_be_used_once(self, project_dir: Path) -> None:
+        from bcome.testing import PluginSession
+        twice = "from bcome.plugins import check\n\n@check('x')\ndef a(ctx):\n    return []\n\n@check('x')\ndef b(ctx):\n    return []\n"
+        plugin_dir(project_dir, {"twice.py": twice})
+        s = PluginSession(project_dir, {"shop": [], "kong": [], "default": []})
+        assert any("check 'x' is defined twice" in e for e in s.load_errors)
+

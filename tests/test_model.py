@@ -326,7 +326,7 @@ class TestFinding:
         found = finding("/prod/shop/po/p", Resource(raw))
         assert found is not None
         assert found.to_dict() == {
-            "path": "/prod/shop/po/p", "kind": "Pod", "text": "CrashLoopBackOff", "health": "bad",
+            "path": "/prod/shop/po/p", "kind": "Pod", "source": "bcome", "text": "CrashLoopBackOff", "health": "bad",
             "reason": "CrashLoopBackOff", "since": "2026-12-01T12:16:00+00:00"}
 
     def test_healthy_and_neutral_are_not_findings(self) -> None:

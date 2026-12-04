@@ -43,9 +43,10 @@ class Finding:
     path: str
     kind: str
     status: Status
+    source: str = "bcome"  # or "check NAME" for a plugin's @check (D46)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"path": self.path, "kind": self.kind, **self.status.to_dict()}
+        return {"path": self.path, "kind": self.kind, "source": self.source, **self.status.to_dict()}
 
 
 @dataclass(frozen=True)

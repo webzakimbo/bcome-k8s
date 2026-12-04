@@ -5,17 +5,18 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 ## Where things stand
 
 - **Repository:** `git@github.com:webzakimbo/bcome-k8s.git` (public, MIT), branch `main`. Its history starts at the first public commit; earlier private history is not published. History and tags `v0.2.0`–`v0.3.1` were rewritten on 3 December 2026 to remove mentions of the tools bcome descends from (D35), and the releases recreated; old clones need `git fetch --tags --force && git reset --hard origin/main`.
-- **Tests:** 916 pass, coverage 96.2% (gate: 85%).
+- **Tests:** 923 pass, coverage 96.0% (gate: 85%).
 - **Version:** `0.3.1` (`v0.3.1`); the first tagged release was `v0.2.0`. Releases follow `docs/development.md#releasing`.
 - **Main user:** a private client project, kept outside this repository, with its own plugins, tests and docs.
-- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on five local branches, stacked, none pushed or merged:
+- **Branches:** `main` is at `5e25f7a` (0.3.1) and matches `origin/main`. The work since then is on six local branches, stacked, none pushed or merged:
   1. `research/mcp` (off `main`): the MCP research and D36.
   2. `palette-base-tones` (off 1): Solarized's base tones in `PALETTE` (D37), with its test. The only code change.
   3. `research/full-screen-interface` (off 2): the full-screen interface research, D38–D42, and [plan.md](plan.md).
   4. `m1-data-layer` (off 3): M1, health as data and `-o json|yaml` (D43).
   5. `m2-tunnels` (off 4): M2, tunnels held by bcome (D44).
+  6. `m3-status` (off 5): M3, `status`, `explain` and `@check` (D45, D46).
 
-  Work from branch 5, which contains the others. Merging into `main` needs the user's go-ahead.
+  Work from branch 6, which contains the others. Merging into `main` needs the user's go-ahead.
 
 ### Done
 
@@ -32,6 +33,7 @@ Last updated: 4 December 2026. Update this file whenever a piece of work starts,
 | Research and decisions (3–4 December) | SRE workflow gaps; an MCP server, decided not built (D36); the palette's base tones (D37); a full-screen interface `ui`, decided not built (D38–D42), after three mock-ups. Reports in `reports/`, sources in `research_notes/`, the order of work in [plan.md](plan.md) |
 | Health as data, M1 (4 December, unreleased) | `Status` carries a `reason` code and a `since` time; problems become `Finding`s with a JSON shape; a rollout past its progress deadline reads `3/3 stalled` instead of healthy, and `ReplicaFailure` is bad (D43). With `-o json|yaml` on `events` and `env`, and bcome's view added to `ls -o` under `bcome`. M1 |
 | Tunnels held by bcome, M2 (4 December, unreleased) | In the shell `tunnel` runs in the background and `tunnels` lists, stops and restarts them; the toolbar shows them. A workload, an app or a selection gets one tunnel per pod. Service tunnels reconnect by themselves; pod tunnels move to a sibling on restart. Plugins' tunnels are listed; `tunnel_ports` fixes local ports. One-shot CLI use stays in the foreground (D44). Checked with real background processes, not yet against a cluster |
+| Status, explain and checks, M3 (4 December, unreleased) | `status` lists what isn't OK at and below a place, worst first, with thresholds under `status:` in `bcome-eks.yml`; `explain` gathers everything about one thing; plugins add findings with `@check` (D45, D46). Not yet run on a real cluster: worth timing `status /` |
 | Own terms (3 December, v0.3.1) | Code, tests and docs no longer name the tools bcome descends from; compatibility (`bcome-eks.yml`, `klass`, `orchestration/` ignored) is described by what it does, and file and package names are unchanged (D35). History and tags rewritten to match |
 
 ### Verified against a real cluster (dev)
@@ -47,7 +49,7 @@ Nothing from 2 December has touched a real cluster. It was written without clust
 
 ## Open work
 
-Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: M3 on branch `m3-status` (off `m2-tunnels`). `status` with thresholds under `status:` in `bcome-eks.yml`, and `explain`, are done (D45); next `@check` for plugins.
+Everything still to do, in order, with what's done and what's waiting, is in [plan.md](plan.md). Now: nothing in progress. M3 is done on branch `m3-status` (off `m2-tunnels`), not merged: `status`, `explain` and `@check` (D45, D46). Next in the plan: M4, `find`, `get` and `query` in the CLI (to confirm with the user).
 
 ## The `ui` mock-ups
 

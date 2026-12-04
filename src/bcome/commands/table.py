@@ -106,10 +106,29 @@ class Command:
         return [p for p in self.params if p.positional]
 
 
+@dataclass
+class Check:
+    """A plugin's @check: findings `status` adds at the places it applies to (D46)."""
+
+    name: str
+    summary: str
+    run: Callable[[Any, Any], list[Any]]  # (session, node) -> findings
+    applies: Callable[[Any], bool]
+    visits: frozenset[str]  # what kind of place it looks at: "namespace", "app", or resource short names
+    where: str = ""
+
+
 class CommandTable:
     def __init__(self) -> None:
         self._commands: list[Command] = []
         self._lookup: dict[str, list[Command]] = {}
+        self.checks: list[Check] = []
+
+    def register_check(self, check: Check) -> Check:
+        if any(c.name == check.name for c in self.checks):
+            raise ValueError(f"check '{check.name}' is defined twice")
+        self.checks.append(check)
+        return check
 
     def register(self, command: Command) -> Command:
         for name in (command.name, *command.aliases):

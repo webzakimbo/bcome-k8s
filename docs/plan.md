@@ -44,11 +44,11 @@ Carries out the foundation of D36 and D38. Useful in the CLI before any MCP or `
 - [x] `ctx.port_forward` tunnels join the registry ("held by plugin NAME"); fixed local ports per place in `bcome-eks.yml` (`tunnel_ports`). A plugin holding a tunnel beyond its command waits for M8
 - [x] Tests with a fake `spawn` (`tests/fakes.py` `FakeProc`); `PluginSession.tunnels` unchanged for projects; help, completion of tunnel numbers, guide (`04-settings.md`, `05-navigation.md`, `06-commands.md`, `08-plugins.md`, `09-troubleshooting.md`), docs (D44)
 
-## M3. `status` and `explain` in the CLI, and `@check` (D36, MCP report step 2) (in progress, branch `m3-status`)
+## M3. `status` and `explain` in the CLI, and `@check` (D36, MCP report step 2) (done, branch `m3-status`)
 
 - [x] `status PATH`: findings rolled up the tree, only what isn't OK, ranked, each with the path to look at next
 - [x] `explain PATH`: status and conditions, recent events, rollout state, related objects, last log lines of failing containers
-- [ ] `@check` for plugins: selector-scoped, gets a `Ctx`, returns findings; failures reported and skipped; testable with `bcome.testing`
+- [x] `@check` for plugins: selector-scoped, gets a `Ctx`, returns findings; failures reported and skipped; testable with `bcome.testing`
 - [x] Where thresholds live: built-in defaults plus a `status:` key in `bcome-eks.yml` (`restarts`, `pending`, `ignore`) (D45). Repeated warning events come with `explain`
 
 ## M4. `find`, `get` and `query` in the CLI (D36, step 3)

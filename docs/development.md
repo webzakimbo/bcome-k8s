@@ -64,6 +64,10 @@ Fixtures:
 5. If it shows data, build the data first in a function of its own and render from it, then offer `OUTPUT` (`-o json|yaml`) through `_emit`. Objects keep Kubernetes' fields and add bcome's view under `bcome` (`_with_view`); test the data shape in `TestDataOutput`.
 6. Update `docs/architecture.md` if it changes how things fit together, and add a decision if you chose between alternatives (D30).
 
+### Add to what `status` reports
+
+Built-in rules go in `k8s/model.py` (an object's own health and reason, D43) or `findings.py` (judgements that need the project's `StatusSettings`, D45), tested in `test_model.py` and `test_findings.py`. What only a team knows belongs in that project's `@check` (D46), not here. `TestChecks` in `test_plugins.py` shows how a check is exercised through `PluginSession`.
+
 ### Test tunnels
 
 `Harness` in `tests/test_session.py` replaces the backend's `spawn` with one that records the call in `h.spawned` and returns a `FakeProc` (`tests/fakes.py`) in `h.procs`, and gives the session a `Tunnels` whose ports are always free and ready. Its foreground wait ends at once, as Ctrl-C would. Set `h.session.holds_tunnels = True` for the shell's background behaviour; set a proc's `exit_code` to make its tunnel go down. `tests/test_tunnels.py` tests the registry alone.

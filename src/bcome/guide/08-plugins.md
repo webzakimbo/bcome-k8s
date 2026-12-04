@@ -141,6 +141,7 @@ def flag(ctx):
 | `ctx.attach(args, namespace=None)` | run kubectl on the terminal until it exits (`exec -it`, `logs -f`, `run -it`) and return its exit code. Ctrl-C goes to kubectl, not to bcome |
 | `ctx.aws(args, parse=True)` | run the aws CLI with this environment's `profile` and `region` from `networks.yml`. Returns parsed JSON (adds `--output json`), or the trimmed text with `parse=False`. Expired sessions get the same `login` hint as kubectl |
 | `ctx.service(name=None)` | a Service in this namespace; without a name, the service (or app) you are on |
+| `ctx.finding(text, health="warn", reason="", since=None)` | a problem for `status` to report, from a [`@check`](#check): `text` as shown, `health` `"warn"` or `"bad"`, `reason` a short CamelCase code (default: the check's name), `since` a `datetime` or a Kubernetes timestamp. Its path is where the check ran |
 | `ctx.port_forward(target, remote_port, local_port=None)` | `with` block that opens `kubectl port-forward`, yields the local port, and always closes the tunnel. `target` is `"service/x"`, `"pod/x"` or `"deployment/x"`. While the block runs the tunnel is listed by `tunnels` as held by `plugin NAME`, and its port can't be taken by another tunnel; a `local_port` bcome already holds raises a `UsageError`. Without `local_port`, a free port is picked |
 | `ctx.http(port, method, path, query=None, headers=None, body=None, timeout=60.0)` | an HTTP request to `localhost:port`. A dict or list `body` is sent as JSON. Returns a response with `.status`, `.reason`, `.headers`, `.text`, `.json()` and `.elapsed_ms`; a failed connection is status 0, never an exception |
 
@@ -210,6 +211,31 @@ def versions(ctx):
 ```
 
 `workon /*/shop/deploy/checkout`, then `versions`, shows checkout's image in every environment. With no selection, `ctx.targets` is just the node the command runs on, so the same code works there too.
+
+## `@check`
+
+`status` reports what bcome can see: crashing pods, stalled rollouts, failed jobs. A team knows more: a queue that mustn't back up, a certificate about to expire, a migration that must have run. A `@check` adds those to `status`, ranked with bcome's own findings:
+
+```python
+# bcome/plugins/queues.py
+from bcome.plugins import check
+
+
+@check("queue-backlog", kind="app", named="orders")
+def queue_backlog(ctx):
+    """The orders queue shouldn't back up."""
+    depth = int(ctx.kubectl(["exec", "deploy/orders", "--", "queue-depth"]).strip() or 0)
+    if depth > 1000:
+        return [ctx.finding(f"{depth} messages queued", health="bad" if depth > 10000 else "warn",
+                            reason="QueueBacklog")]
+    return []
+```
+
+- **Where it runs:** the same selector as `@command` (`env`, `namespace`, `kind`, `named`, `labels`). Without `kind` a check runs once per namespace; `kind="app"` on apps; resource kinds (`"svc"`, `"deploy"`, …) on those resources. It runs only within what `status` looks at: `status prod` runs it everywhere in prod, `status prod/store/app/orders` only on that app.
+- **What it returns:** a list of `ctx.finding(...)`, empty when all is well.
+- **When it fails:** an exception, or something that isn't a finding, is reported by `status` as `Check NAME failed at PATH: …` and the rest carry on.
+- **Its findings** carry `source: "check NAME"` in `status -o json`, and the project's `status: ignore:` applies to their reasons too. `status` names the checks it ran.
+- **Names** are unique within a project; a second check with the same name doesn't load.
 
 ## Sharing code between plugins
 
@@ -296,6 +322,7 @@ Run it with any Python environment that has bcome and pytest installed, e.g. a c
 | `s.run(line)`, `s.run_at(path, line)` | run a line as if typed (after `cd path`), returning everything it printed |
 | `s.cwd`, `s.prompts`, `s.load_errors` | where the session is, every prompt shown, and plugin load errors |
 | `s.backend` | the fake cluster: `.interactive_calls`, `.text_calls` and `.text_inputs` record kubectl calls and their stdin, `.piped_calls` the kubectl shell lines that use a pipe, `.helm_calls` helm commands, and `.stream_calls` the `logs` of several pods (set `.stream_lines["pod/x"] = [...]` to give them output); `.aws_calls` records aws calls. Set `.text_result` and `.exit_code` to control kubectl results (and `.pipe_exit_code` for the local side of a pipe), and `.aws_results["rds describe-db-clusters"] = {...}` (a dict, string, or function of the arguments) to answer aws calls by their first two words |
+| `s.run("status PATH -o json")` | what `status` reports, your checks included, as data: test a `@check` against objects you put in `namespaces` |
 | `with s.tunnels(port) as opened:` | every `ctx.port_forward` yields `port` instead of running kubectl, so `ctx.http` reaches a test HTTP server you start on that port. `opened` collects `(target, remote_port, namespace)` |
 | `item(kind, name, namespace, **fields)`, `service(…)`, `deployment(…)`, `pod(…)` | build Kubernetes objects for `namespaces` |
 
