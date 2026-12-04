@@ -92,8 +92,9 @@ class TestCli:
         assert "'ls' is also a command name" in stderr.getvalue()
 
     def test_version(self, stdout: io.StringIO) -> None:
+        from bcome import __version__
         assert cli.main(["--version"]) == 0
-        assert "0.3.1" in stdout.getvalue()
+        assert f"bcome {__version__}" in stdout.getvalue()
 
     def test_help(self, stdout: io.StringIO) -> None:
         assert cli.main(["--help"]) == 0

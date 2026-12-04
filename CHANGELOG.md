@@ -8,6 +8,8 @@ pipx install "git+https://github.com/webzakimbo/bcome-k8s.git@vX.Y.Z"
 
 ## Unreleased
 
+Dev tag `v0.4.0.dev1` carries everything below, for testing before 0.4.0. Install it with `pipx install --force "git+https://github.com/webzakimbo/bcome-k8s.git@v0.4.0.dev1"`; for `bcome mcp`, add `pipx inject bcome-eks "mcp==2.3.0"`.
+
 **Added**
 
 - `@command(..., mcp=True)` serves a plugin command to agents as a tool (read-only commands only; `sensitive=True` keeps it behind `mcp: sensitive`).

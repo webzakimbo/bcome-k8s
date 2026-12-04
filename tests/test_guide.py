@@ -186,9 +186,13 @@ class TestInstallSource:
 
     def test_the_pinned_install_example_names_the_current_release(self) -> None:
         from bcome import __version__
+        changelog = (Path(__file__).parents[1] / "CHANGELOG.md").read_text()
+        if ".dev" in __version__:  # a dev tag for testing: the guide keeps naming the last release
+            assert "## Unreleased" in changelog
+            return
         pinned = f"git+https://github.com/webzakimbo/bcome-k8s.git@v{__version__}"
         assert pinned in guide_text("01-setup.md")
-        assert f"## {__version__}" in (Path(__file__).parents[1] / "CHANGELOG.md").read_text()
+        assert f"## {__version__}" in changelog
 
     def test_package_metadata_points_at_the_repository(self) -> None:
         pyproject = (Path(__file__).parents[1] / "pyproject.toml").read_text()
